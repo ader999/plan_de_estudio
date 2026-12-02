@@ -2,7 +2,7 @@ import datetime
 import json
 import shutil
 import tempfile
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 from django.test import TestCase, Client, override_settings
 from django.contrib.auth.models import User
@@ -2532,10 +2532,23 @@ class Fase3FlujosYDocumentoTest(TestCase):
         self.assertIn("Obj Unico T4", html)
         self.assertIn("Actividad Unica T4 Fase3", html)
 
-    def test_documento_secuencia_didactica_usa_datos_reales_y_sin_placeholders(self):
+    def _extract_docx_text(self, content):
         from io import BytesIO
         from docx import Document
 
+        doc = Document(BytesIO(content))
+        all_texts = [p.text for p in doc.paragraphs]
+        for table in doc.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    all_texts.append(cell.text)
+                    for nested in cell.tables:
+                        for nrow in nested.rows:
+                            for ncell in nrow.cells:
+                                all_texts.append(ncell.text)
+        return "\n".join(all_texts)
+
+    def test_documento_secuencia_didactica_usa_datos_reales_y_sin_placeholders(self):
         s1 = self._crear_silabo(1, puntaje=10, tiempo_minutos=15)
         s2 = self._crear_silabo(2, puntaje=None, tiempo_minutos=None)
 
@@ -2554,17 +2567,7 @@ class Fase3FlujosYDocumentoTest(TestCase):
             resp['Content-Type'],
         )
 
-        doc = Document(BytesIO(resp.content))
-        all_texts = [p.text for p in doc.paragraphs]
-        for table in doc.tables:
-            for row in table.rows:
-                for cell in row.cells:
-                    all_texts.append(cell.text)
-                    for nested in cell.tables:
-                        for nrow in nested.rows:
-                            for ncell in nrow.cells:
-                                all_texts.append(ncell.text)
-        joined = "\n".join(all_texts)
+        joined = self._extract_docx_text(resp.content)
 
         # Verificar campos reales de segundo y tercer momento del Sílabo
         self.assertIn("IDE Python, Dataset Real F3", joined)
@@ -2642,6 +2645,205 @@ class Fase3FlujosYDocumentoTest(TestCase):
         self.assertTrue(body["success"])
         self.assertEqual(body["datos"]["numero_encuentro"], 2)
         self.assertEqual(body["datos"]["unidad"], "Unidad I")
+
+    def test_descargar_secuencia_didactica_filtra_solo_asignatura_seleccionada(self):
+        from openpyxl import load_workbook
+        from io import BytesIO
+
+        # 1. Segunda asignatura distinta del mismo docente
+        asig_expertos = Asignatura.objects.create(nombre="Sistemas Expertos F3")
+        plan_expertos = Plan_de_estudio.objects.create(
+            carrera=self.carrera, año="IV", trimestre="IV", pensol="2026",
+            codigo="IS2651", asignatura=asig_expertos,
+            horas_presenciales=24, horas_estudio_independiente=104,
+        )
+        asignacion_expertos = AsignacionPlanEstudio.objects.create(
+            usuario=self.usuario,
+            plan_de_estudio=plan_expertos,
+            trimestre_lectivo=obtener_trimestre_lectivo_de_fecha(),
+        )
+
+        # 2. Segunda asignación de la MISMA asignatura/código en otro trimestre lectivo
+        otro_trimestre = "2024-I" if self.asignacion.trimestre_lectivo != "2024-I" else "2024-II"
+        asignacion_otro_ciclo = AsignacionPlanEstudio.objects.create(
+            usuario=self.usuario,
+            plan_de_estudio=self.plan,
+            trimestre_lectivo=otro_trimestre,
+        )
+
+        s_arq_actual = self._crear_silabo(
+            1,
+            contenido_tematico="Tema Exclusivo Arquitectura Actual",
+            nombre_de_la_unidad="Unidad Arquitectura Actual",
+        )
+        self.client.post(
+            reverse('guardar_guia', args=[s_arq_actual.id]),
+            data=json.dumps(self._payload_guia(1)),
+            content_type="application/json",
+        )
+
+        s_expertos = Silabo.objects.create(
+            codigo=plan_expertos.codigo,
+            asignacion_plan=asignacion_expertos,
+            encuentros=1,
+            fecha=datetime.date(2026, 9, 5),
+            unidad="Unidad I",
+            nombre_de_la_unidad="Unidad Sistemas Expertos",
+            contenido_tematico="Tema Exclusivo Sistemas Expertos",
+            objetivo_conceptual="Obj C Expertos",
+            objetivo_procedimental="Obj P Expertos",
+            objetivo_actitudinal="Obj A Expertos",
+            tipo_primer_momento="Evaluación diagnóstica",
+            detalle_primer_momento="Detalle 1",
+            tiempo_primer_momento=15,
+            recursos_primer_momento="Pizarra",
+            tipo_segundo_momento_claseteoria="Conferencia",
+            clase_teorica="Teoría Expertos",
+            tipo_segundo_momento_practica="Taller",
+            clase_practica="Práctica Expertos",
+            tiempo_segundo_momento_teorica=45,
+            tiempo_segundo_momento_practica=45,
+            recursos_segundo_momento="Proyector",
+            tipo_tercer_momento=["Orientación del estudio independiente"],
+            detalle_tercer_momento="Cierre Expertos",
+            tiempo_tercer_momento=15,
+            recursos_tercer_momento="Guía",
+            eje_transversal=["Tecnología de la información y comunicación"],
+            detalle_eje_transversal="Eje",
+            actividad_aprendizaje="Actividad Expertos",
+            tecnica_evaluacion=["Ensayo"],
+            tipo_evaluacion=["Formativa"],
+            periodo_tiempo_programado="I Corte Evaluativo",
+            tiempo_minutos=15,
+            agente_evaluador=["Heteroevaluación"],
+            instrumento_evaluacion="Rúbrica",
+            criterios_evaluacion="Criterios",
+            puntaje=10,
+        )
+        s_otro_ciclo = Silabo.objects.create(
+            codigo=self.plan.codigo,
+            asignacion_plan=asignacion_otro_ciclo,
+            encuentros=1,
+            fecha=datetime.date(2024, 2, 10),
+            unidad="Unidad I",
+            nombre_de_la_unidad="Unidad Arquitectura Ciclo Anterior",
+            contenido_tematico="Tema Exclusivo Arquitectura Ciclo Anterior",
+            objetivo_conceptual="Obj C Viejo",
+            objetivo_procedimental="Obj P Viejo",
+            objetivo_actitudinal="Obj A Viejo",
+            tipo_primer_momento="Evaluación diagnóstica",
+            detalle_primer_momento="Detalle 1",
+            tiempo_primer_momento=15,
+            recursos_primer_momento="Pizarra",
+            tipo_segundo_momento_claseteoria="Conferencia",
+            clase_teorica="Teoría Vieja",
+            tipo_segundo_momento_practica="Taller",
+            clase_practica="Práctica Vieja",
+            tiempo_segundo_momento_teorica=45,
+            tiempo_segundo_momento_practica=45,
+            recursos_segundo_momento="Proyector",
+            tipo_tercer_momento=["Orientación del estudio independiente"],
+            detalle_tercer_momento="Cierre Viejo",
+            tiempo_tercer_momento=15,
+            recursos_tercer_momento="Guía",
+            eje_transversal=["Tecnología de la información y comunicación"],
+            detalle_eje_transversal="Eje",
+            actividad_aprendizaje="Actividad Vieja",
+            tecnica_evaluacion=["Ensayo"],
+            tipo_evaluacion=["Formativa"],
+            periodo_tiempo_programado="I Corte Evaluativo",
+            tiempo_minutos=15,
+            agente_evaluador=["Heteroevaluación"],
+            instrumento_evaluacion="Rúbrica",
+            criterios_evaluacion="Criterios",
+            puntaje=10,
+        )
+
+        # La vista plan_de_estudio enlaza cada botón Word con codigo + asignacion_id
+        resp_lista = self.client.get(reverse('plan_de_estudio'))
+        self.assertEqual(resp_lista.status_code, 200)
+        self.assertContains(
+            resp_lista,
+            f"{reverse('descargar_secuencia_didactica')}?codigo={self.plan.codigo}&asignacion_id={self.asignacion.id}",
+        )
+        self.assertContains(
+            resp_lista,
+            f"{reverse('descargar_secuencia_didactica')}?codigo={plan_expertos.codigo}&asignacion_id={asignacion_expertos.id}",
+        )
+
+        # Descarga Word seleccionando la asignación actual de AS3026 -> SOLO incluye esa asignación
+        resp_word_arq = self.client.get(
+            reverse('descargar_secuencia_didactica'),
+            {'codigo': self.plan.codigo, 'asignacion_id': self.asignacion.id},
+        )
+        self.assertEqual(resp_word_arq.status_code, 200)
+        self.assertIn(
+            f'secuencia_didactica_{self.plan.codigo}_',
+            resp_word_arq['Content-Disposition'],
+        )
+        txt_arq = self._extract_docx_text(resp_word_arq.content)
+        self.assertIn("Tema Exclusivo Arquitectura Actual", txt_arq)
+        self.assertIn(self.plan.codigo, txt_arq)
+        self.assertNotIn("Tema Exclusivo Sistemas Expertos", txt_arq)
+        self.assertNotIn(plan_expertos.codigo, txt_arq)
+        self.assertNotIn("Tema Exclusivo Arquitectura Ciclo Anterior", txt_arq)
+
+        # Descarga Word filtrando solo por ?codigo=IS2651 o /descargar-secuencia-didactica/IS2651/
+        for url_exp in (
+            f"{reverse('descargar_secuencia_didactica')}?codigo={plan_expertos.codigo}",
+            reverse('descargar_secuencia_didactica_codigo', args=[plan_expertos.codigo]),
+        ):
+            resp_exp = self.client.get(url_exp)
+            self.assertEqual(resp_exp.status_code, 200)
+            txt_exp = self._extract_docx_text(resp_exp.content)
+            self.assertIn("Tema Exclusivo Sistemas Expertos", txt_exp)
+            self.assertIn(plan_expertos.codigo, txt_exp)
+            self.assertNotIn("Tema Exclusivo Arquitectura Actual", txt_exp)
+            self.assertNotIn(self.plan.codigo, txt_exp)
+            self.assertNotIn("Tema Exclusivo Arquitectura Ciclo Anterior", txt_exp)
+
+        # Las vistas HTML y Excel también aíslan la asignación exacta por asignacion_id
+        for view_name in ('detalle_silabo', 'secuencia_didactica'):
+            resp_html = self.client.get(
+                reverse(view_name),
+                {'codigo': self.plan.codigo, 'asignacion_id': self.asignacion.id},
+            )
+            self.assertEqual(resp_html.status_code, 200)
+            self.assertContains(resp_html, "Tema Exclusivo Arquitectura Actual")
+            self.assertNotContains(resp_html, "Tema Exclusivo Arquitectura Ciclo Anterior")
+            self.assertNotContains(resp_html, "Tema Exclusivo Sistemas Expertos")
+
+        resp_excel = self.client.get(
+            reverse('generar_excel_original'),
+            {'codigo': self.plan.codigo, 'asignacion_id': asignacion_otro_ciclo.id},
+        )
+        self.assertEqual(resp_excel.status_code, 200)
+        wb = load_workbook(BytesIO(resp_excel.content))
+        ws = wb.worksheets[1]
+        self.assertEqual(ws.cell(11, 7).value, s_otro_ciclo.contenido_tematico)
+
+        # Permisos y parámetros inválidos/inexistentes
+        otro_usuario = User.objects.create_user(username="otro_docente_f3", password="pwd")
+        otro_client = Client()
+        otro_client.login(username="otro_docente_f3", password="pwd")
+        resp_forbidden = otro_client.get(
+            reverse('descargar_secuencia_didactica'),
+            {'codigo': self.plan.codigo, 'asignacion_id': self.asignacion.id},
+        )
+        self.assertEqual(resp_forbidden.status_code, 403)
+
+        resp_bad = self.client.get(
+            reverse('descargar_secuencia_didactica'),
+            {'asignacion_id': 'no-es-numero'},
+        )
+        self.assertEqual(resp_bad.status_code, 400)
+
+        resp_not_found = self.client.get(
+            reverse('descargar_secuencia_didactica'),
+            {'codigo': 'CODIGO_INEXISTENTE'},
+        )
+        self.assertEqual(resp_not_found.status_code, 404)
+        self.assertEqual(s_expertos.codigo, plan_expertos.codigo)
 
 
 class AdminChangelistPerformanceTest(TestCase):
@@ -4121,6 +4323,197 @@ class ProyectoExamenModuloTest(TestCase):
         html_edit = resp_edit.content.decode('utf-8')
         self.assertNotIn('</script><script>alert(1)</script>', html_edit)
         self.assertIn('\\u003C/script\\u003E', html_edit)
+
+
+class StorageFallbackYExcelResilienciaTest(TestCase):
+    """Verifica respaldo local cuando MinIO falla y soporte GET/POST de generar_excel_original."""
+
+    def setUp(self):
+        self.patcher_crear = patch('plan_de_estudio.signals.crear_clase_e_invitar_maestro')
+        self.patcher_crear.start()
+        self.admin_user = User.objects.create_superuser(
+            username="admin_storage", email="admin_storage@example.com", password="adminpassword"
+        )
+        self.docente = User.objects.create_user(
+            username="docente_storage", first_name="Carlos", last_name="Méndez", password="docpassword"
+        )
+        ConfiguracionSistema.get_solo()
+        self.carrera = Carrera.objects.create(
+            nombre="Ingeniería de Sistemas Resiliencia",
+            codigo="ISR01",
+            cine_2011=111,
+            cine_2013=222,
+            area_formacion="Tecnologías de la información",
+            area_disiplinaria=1,
+        )
+        self.asignatura = Asignatura.objects.create(nombre="Ingeniería de Software")
+        self.plan = Plan_de_estudio.objects.create(
+            carrera=self.carrera,
+            año="IV",
+            trimestre="III",
+            pensol="2026",
+            codigo="IS1844",
+            asignatura=self.asignatura,
+            horas_presenciales=24,
+            horas_estudio_independiente=48,
+        )
+        self.asignacion = AsignacionPlanEstudio.objects.create(
+            usuario=self.docente,
+            plan_de_estudio=self.plan,
+            trimestre_lectivo=obtener_trimestre_lectivo_de_fecha(),
+            bloque="Primer bloque - 8:00",
+        )
+        self.silabo = Silabo.objects.create(
+            codigo=self.plan.codigo,
+            asignacion_plan=self.asignacion,
+            encuentros=1,
+            fecha=datetime.date(2026, 10, 10),
+            unidad="Unidad I",
+            nombre_de_la_unidad="Arquitectura",
+            contenido_tematico="Patrones de diseño",
+            objetivo_conceptual="Comprender patrones",
+            objetivo_procedimental="Aplicar patrones",
+            objetivo_actitudinal="Colaborar",
+            tipo_primer_momento="Evaluación diagnóstica",
+            detalle_primer_momento="Lluvia de ideas",
+            tiempo_primer_momento=15,
+            recursos_primer_momento="Pizarra",
+            tipo_segundo_momento_claseteoria="Conferencia",
+            clase_teorica="Exposición",
+            tipo_segundo_momento_practica="Taller",
+            clase_practica="Laboratorio",
+            tiempo_segundo_momento_teorica=45,
+            tiempo_segundo_momento_practica=45,
+            recursos_segundo_momento="Proyector",
+            tipo_tercer_momento=["Realimentación del aprendizaje"],
+            detalle_tercer_momento="Síntesis",
+            tiempo_tercer_momento=15,
+            recursos_tercer_momento="Rúbrica",
+            eje_transversal=["Tecnología de la información y comunicación"],
+            detalle_eje_transversal="Uso de UML",
+            actividad_aprendizaje="Diagrama de clases",
+            tecnica_evaluacion=["Observación"],
+            tipo_evaluacion=["Formativa"],
+            periodo_tiempo_programado="I Corte Evaluativo",
+            tiempo_minutos=20,
+            agente_evaluador=["Heteroevaluación"],
+            instrumento_evaluacion="Rúbrica",
+            criterios_evaluacion="Coherencia",
+            puntaje=10,
+        )
+        self.guia = Guia.objects.create(
+            silabo=self.silabo,
+            numero_encuentro=1,
+            fecha=self.silabo.fecha,
+            unidad=self.silabo.unidad,
+            nombre_de_la_unidad=self.silabo.nombre_de_la_unidad,
+            tipo_objetivo_1="Conceptual",
+            objetivo_aprendizaje_1="Obj T1",
+            contenido_tematico_1="Contenido T1",
+            actividad_aprendizaje_1="Actividad T1",
+            tecnica_evaluacion_1="Proyecto",
+            tipo_evaluacion_1="Sumativa",
+            instrumento_evaluacion_1="Rúbrica",
+            criterios_evaluacion_1="Claridad",
+            agente_evaluador_1=["Heteroevaluación"],
+            tiempo_minutos_1=120,
+            recursos_didacticos_1="Guía PDF",
+            periodo_tiempo_programado_1="I Corte Evaluativo",
+            puntaje_1=10,
+            fecha_entrega_1=datetime.date(2026, 10, 15),
+            tipo_objetivo_4="Actitudinal",
+            objetivo_aprendizaje_4="Obj T4 exacto",
+            contenido_tematico_4="Contenido T4 exacto",
+        )
+        self.silabo.guia = self.guia
+        self.silabo.save(update_fields=["guia"])
+        self.client = Client()
+        self.client.login(username="docente_storage", password="docpassword")
+
+    def tearDown(self):
+        self.patcher_crear.stop()
+
+    def _fake_minio_404(self, *args, **kwargs):
+        from minio.error import InvalidResponseError
+
+        raise InvalidResponseError(
+            404,
+            "application/json",
+            '{"status":"error","code":404,"message":"Application not found","request_id":"test"}',
+        )
+
+    def test_template_utils_y_logo_caen_a_respaldo_local_si_minio_falla(self):
+        from plan_de_estudio.documento_proyecto_examen import _cargar_logo_uml_bytes
+        from plan_de_estudio.template_utils import (
+            ensure_template_in_storage,
+            get_docx_template,
+            get_excel_template,
+        )
+
+        with patch('plan_de_estudio.template_utils.default_storage') as mock_storage:
+            mock_storage.exists.side_effect = self._fake_minio_404
+
+            wb = get_excel_template('plantilla_original.xlsx')
+            self.assertGreaterEqual(len(wb.worksheets), 2)
+
+            doc = get_docx_template('plantilla_proyecto_examen.docx')
+            self.assertGreater(len(doc.paragraphs), 0)
+
+            logo = _cargar_logo_uml_bytes()
+            self.assertIsNotNone(logo)
+            self.assertGreater(len(logo.getvalue()), 100)
+
+            self.assertFalse(ensure_template_in_storage('plantilla_original.xlsx'))
+
+    def test_generar_excel_get_post_y_admin_resisten_caida_minio(self):
+        import io
+        from openpyxl import load_workbook
+
+        with patch('plan_de_estudio.template_utils.default_storage') as mock_storage:
+            mock_storage.exists.side_effect = self._fake_minio_404
+
+            resp_get = self.client.get(
+                reverse('generar_excel_original'),
+                {'codigo': self.plan.codigo},
+            )
+            self.assertEqual(resp_get.status_code, 200)
+            wb_get = load_workbook(io.BytesIO(resp_get.content))
+            ws_get = wb_get.worksheets[1]
+            self.assertEqual(ws_get.cell(5, 10).value, "IS1844")
+            self.assertEqual(ws_get.cell(11, 7).value, "Patrones de diseño")
+            self.assertEqual(ws_get.cell(47, 4).value, "Actitudinal")
+            self.assertEqual(ws_get["E47"].value, "Obj T4 exacto")
+            self.assertEqual(ws_get.cell(47, 7).value, "Contenido T4 exacto")
+
+            resp_post = self.client.post(
+                reverse('generar_excel_original'),
+                {'codigoSilabo': str(self.silabo.id)},
+            )
+            self.assertEqual(resp_post.status_code, 200)
+            wb_post = load_workbook(io.BytesIO(resp_post.content))
+            self.assertEqual(wb_post.worksheets[1].cell(5, 10).value, "IS1844")
+
+            admin_client = Client()
+            admin_client.login(username="admin_storage", password="adminpassword")
+            resp_admin = admin_client.get(
+                reverse('admin:plan_de_estudio_asignacionplanestudio_exportar_excel', args=[self.asignacion.id])
+            )
+            self.assertEqual(resp_admin.status_code, 200)
+            wb_admin = load_workbook(io.BytesIO(resp_admin.content))
+            self.assertEqual(wb_admin.worksheets[1].cell(5, 10).value, "IS1844")
+
+    def test_inicio_no_falla_si_storage_lanza_error_al_resolver_url(self):
+        self.plan.plan_tematico.name = "planes_tematicos/test_inaccesible.pdf"
+        self.plan.documento_adjunto.name = "documentos_plan_estudio/anexo.pdf"
+        self.plan.save(update_fields=["plan_tematico", "documento_adjunto"])
+
+        with patch('django.db.models.fields.files.FieldFile.url', new_callable=PropertyMock) as mock_url:
+            mock_url.side_effect = self._fake_minio_404
+            resp = self.client.get(reverse('inicio'))
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Plan temático temporalmente no disponible.")
+
 
 
 

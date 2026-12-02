@@ -45,16 +45,128 @@ def safe_write_cell(ws, row, col, value):
         # If we get here, the cell is not in any merged range, something else is wrong
         print(f"Failed to write to cell at row={row}, col={col}. Cell is not in any merged range.")
 
+def _unir_multi(valor):
+    """Formatea campos múltiples posiblemente nulos tomando como máximo 2 elementos."""
+    if not valor:
+        return ""
+    return ", ".join(valor[:2])
+
+
+def _poblar_hoja_excel_asignacion(ws, plan, usuario, silabos_relacionados, max_silabos=None):
+    """Escribe los datos generales y los bloques de sílabos/guías en la hoja PDA."""
+    carrera = plan.carrera
+    asignatura = plan.asignatura
+
+    safe_write_cell(ws, 7, 4, f"{usuario.first_name} {usuario.last_name}")
+    safe_write_cell(ws, 5, 10, plan.codigo)
+    safe_write_cell(ws, 5, 11, plan.año)
+    safe_write_cell(ws, 5, 12, plan.trimestre)
+    safe_write_cell(ws, 5, 9, asignatura.nombre)
+
+    safe_write_cell(ws, 5, 6, carrera.nombre)
+    safe_write_cell(ws, 5, 3, carrera.codigo)
+    safe_write_cell(ws, 5, 4, carrera.cine_2011)
+    safe_write_cell(ws, 5, 5, carrera.cine_2013)
+    safe_write_cell(ws, 5, 7, carrera.area_formacion)
+    safe_write_cell(ws, 5, 8, carrera.area_disiplinaria)
+
+    safe_write_cell(ws, 7, 7, plan.horas_presenciales)
+    safe_write_cell(ws, 7, 8, plan.horas_estudio_independiente)
+
+    safe_write_cell(ws, 7, 10, plan.pr.nombre if plan.pr else "N/A")
+    safe_write_cell(ws, 7, 11, plan.pc.nombre if plan.pc else "N/A")
+    safe_write_cell(ws, 7, 12, plan.cr.nombre if plan.cr else "N/A")
+
+    rows_per_block = 46
+
+    for i, silabo_actual in enumerate(silabos_relacionados):
+        if max_silabos is not None and i >= max_silabos:
+            break
+
+        print(f"Procesando sílabo {i+1} (ID: {silabo_actual.id}): Encuentro {silabo_actual.encuentros}")
+        row_num = i * rows_per_block
+
+        safe_write_cell(ws, 11+row_num, 3, f"{silabo_actual.unidad} {silabo_actual.nombre_de_la_unidad}")
+
+        safe_write_cell(ws, 12+row_num, 6, silabo_actual.objetivo_conceptual)
+        safe_write_cell(ws, 13+row_num, 6, silabo_actual.objetivo_procedimental)
+        safe_write_cell(ws, 18+row_num, 6, silabo_actual.objetivo_actitudinal)
+        safe_write_cell(ws, 11+row_num, 7, silabo_actual.contenido_tematico)
+
+        safe_write_cell(ws, 12+row_num, 8, silabo_actual.tipo_primer_momento)
+        safe_write_cell(ws, 12+row_num, 9, silabo_actual.detalle_primer_momento)
+        safe_write_cell(ws, 12+row_num, 10, silabo_actual.tiempo_primer_momento)
+        safe_write_cell(ws, 12+row_num, 11, silabo_actual.recursos_primer_momento)
+
+        safe_write_cell(ws, 15+row_num, 8, silabo_actual.tipo_segundo_momento_claseteoria)
+        safe_write_cell(ws, 14+row_num, 9, silabo_actual.clase_teorica)
+        safe_write_cell(ws, 17+row_num, 8, silabo_actual.tipo_segundo_momento_practica)
+        safe_write_cell(ws, 16+row_num, 9, silabo_actual.clase_practica)
+        safe_write_cell(ws, 14+row_num, 10, silabo_actual.tiempo_segundo_momento_teorica)
+        safe_write_cell(ws, 16+row_num, 10, silabo_actual.tiempo_segundo_momento_practica)
+        safe_write_cell(ws, 14+row_num, 11, silabo_actual.recursos_segundo_momento)
+
+        safe_write_cell(ws, 19+row_num, 8, _unir_multi(silabo_actual.tipo_tercer_momento))
+        safe_write_cell(ws, 19+row_num, 9, silabo_actual.detalle_tercer_momento)
+        safe_write_cell(ws, 19+row_num, 10, silabo_actual.tiempo_tercer_momento)
+        safe_write_cell(ws, 19+row_num, 11, silabo_actual.recursos_tercer_momento)
+
+        safe_write_cell(ws, 11+row_num, 12, _unir_multi(silabo_actual.eje_transversal))
+        safe_write_cell(ws, 12+row_num, 12, silabo_actual.detalle_eje_transversal)
+
+        # Evaluación dinámica
+        safe_write_cell(ws, 12+row_num, 14, silabo_actual.actividad_aprendizaje)
+        safe_write_cell(ws, 13+row_num, 14, _unir_multi(silabo_actual.tecnica_evaluacion))
+        safe_write_cell(ws, 14+row_num, 14, _unir_multi(silabo_actual.tipo_evaluacion))
+        safe_write_cell(ws, 15+row_num, 14, silabo_actual.periodo_tiempo_programado)
+        safe_write_cell(ws, 16+row_num, 14, silabo_actual.tiempo_minutos)
+        safe_write_cell(ws, 17+row_num, 14, _unir_multi(silabo_actual.agente_evaluador))
+        safe_write_cell(ws, 18+row_num, 14, silabo_actual.instrumento_evaluacion)
+        safe_write_cell(ws, 19+row_num, 14, silabo_actual.criterios_evaluacion)
+        safe_write_cell(ws, 20+row_num, 14, silabo_actual.puntaje)
+
+        # Datos de la guía de estudio independiente (si existe)
+        if hasattr(silabo_actual, 'guia') and silabo_actual.guia is not None:
+            guia = silabo_actual.guia
+            try:
+                row_num_guia = i * rows_per_block
+
+                safe_write_cell(ws, 23+row_num_guia, 2, guia.fecha if hasattr(guia, 'fecha') else "")
+                safe_write_cell(ws, 23+row_num_guia, 3, f"{guia.unidad} {guia.nombre_de_la_unidad}" if hasattr(guia, 'unidad') and hasattr(guia, 'nombre_de_la_unidad') else "")
+
+                for idx, base_row in enumerate((23, 31, 39, 47), start=1):
+                    # La tarea 1 ubica objetivo/contenido una fila debajo del encabezado (fila 24),
+                    # mientras las tareas 2..4 comparten la fila base (31, 39, 47).
+                    detalle_row = base_row + 1 if idx == 1 else base_row
+                    safe_write_cell(ws, base_row+row_num_guia, 4, getattr(guia, f'tipo_objetivo_{idx}', ""))
+                    safe_write_cell(ws, detalle_row+row_num_guia, 6, getattr(guia, f'objetivo_aprendizaje_{idx}', ""))
+                    safe_write_cell(ws, detalle_row+row_num_guia, 7, getattr(guia, f'contenido_tematico_{idx}', ""))
+                    safe_write_cell(ws, base_row+row_num_guia, 9, getattr(guia, f'actividad_aprendizaje_{idx}'))
+                    safe_write_cell(ws, base_row+2+row_num_guia, 9, getattr(guia, f'tecnica_evaluacion_{idx}'))
+                    safe_write_cell(ws, base_row+3+row_num_guia, 9, getattr(guia, f'tipo_evaluacion_{idx}'))
+                    safe_write_cell(ws, base_row+4+row_num_guia, 9, getattr(guia, f'instrumento_evaluacion_{idx}'))
+                    safe_write_cell(ws, base_row+5+row_num_guia, 9, getattr(guia, f'criterios_evaluacion_{idx}'))
+                    safe_write_cell(ws, base_row+6+row_num_guia, 9, _unir_multi(getattr(guia, f'agente_evaluador_{idx}')))
+                    safe_write_cell(ws, base_row+row_num_guia, 10, getattr(guia, f'tiempo_minutos_{idx}'))
+                    safe_write_cell(ws, base_row+row_num_guia, 11, getattr(guia, f'recursos_didacticos_{idx}'))
+                    safe_write_cell(ws, base_row+row_num_guia, 13, getattr(guia, f'periodo_tiempo_programado_{idx}'))
+                    safe_write_cell(ws, base_row+1+row_num_guia, 13, getattr(guia, f'puntaje_{idx}'))
+                    safe_write_cell(ws, base_row+2+row_num_guia, 14, getattr(guia, f'fecha_entrega_{idx}'))
+
+                print(f"Guía (ID: {guia.id}) procesada correctamente para el sílabo {silabo_actual.encuentros}")
+            except Exception as e:
+                print(f"Error al procesar la guía del sílabo {silabo_actual.id}: {str(e)}")
+        else:
+            print(f"El sílabo {silabo_actual.id} no tiene guía asociada.")
+
+
 @login_required
 def generar_excel_original(request):
     """
     Función para generar un archivo Excel basado en los datos de un sílabo.
     Ahora acepta tanto POST (id de sílabo) como GET (código de plan de estudio).
     """
-    from django.http import JsonResponse
     silabo = None
-    silabo_id = None
-    codigo = None
     if request.method == 'POST':
         silabo_id = request.POST.get('codigoSilabo')
         print(f"ID de sílabo recibido: {silabo_id}")
@@ -63,224 +175,79 @@ def generar_excel_original(request):
             return JsonResponse({'error': 'El ID de sílabo no se proporcionó.'}, status=400)
         try:
             print(f"Buscando sílabo con ID={silabo_id} y usuario={request.user.username}")
-            silabo = Silabo.objects.get(id=silabo_id, asignacion_plan__usuario=request.user)
+            silabo = Silabo.objects.select_related(
+                'asignacion_plan',
+                'asignacion_plan__usuario',
+                'asignacion_plan__plan_de_estudio',
+                'asignacion_plan__plan_de_estudio__carrera',
+                'asignacion_plan__plan_de_estudio__asignatura',
+                'asignacion_plan__plan_de_estudio__pr',
+                'asignacion_plan__plan_de_estudio__pc',
+                'asignacion_plan__plan_de_estudio__cr',
+            ).get(id=silabo_id, asignacion_plan__usuario=request.user)
             print(f"Sílabo encontrado: ID={silabo.id}, Código={silabo.asignacion_plan.plan_de_estudio.codigo}")
         except Silabo.DoesNotExist:
             print(f"Error: No se encontró el sílabo con ID {silabo_id}")
             return JsonResponse({'error': f'No se encontró el sílabo con ID {silabo_id}'}, status=404)
     else:
         codigo = request.GET.get('codigo')
-        print(f"Código recibido por GET: {codigo}")
+        asignacion_id = request.GET.get('asignacion_id')
+        print(f"Código recibido por GET: {codigo}, Asignación ID: {asignacion_id}")
         print(f"Usuario actual: {request.user.username}")
-        if not codigo:
+        if not codigo and not asignacion_id:
             return JsonResponse({'error': 'No se proporcionó el código de plan de estudio.'}, status=400)
-        silabo = Silabo.objects.filter(
-            asignacion_plan__plan_de_estudio__codigo=codigo,
-            asignacion_plan__usuario=request.user
-        ).order_by('encuentros').first()
+        silabos_qs = Silabo.objects.select_related(
+            'asignacion_plan',
+            'asignacion_plan__usuario',
+            'asignacion_plan__plan_de_estudio',
+            'asignacion_plan__plan_de_estudio__carrera',
+            'asignacion_plan__plan_de_estudio__asignatura',
+            'asignacion_plan__plan_de_estudio__pr',
+            'asignacion_plan__plan_de_estudio__pc',
+            'asignacion_plan__plan_de_estudio__cr',
+        ).filter(asignacion_plan__usuario=request.user)
+        if asignacion_id:
+            if not str(asignacion_id).isdigit():
+                return JsonResponse({'error': 'El identificador de asignación es inválido.'}, status=400)
+            silabos_qs = silabos_qs.filter(asignacion_plan_id=int(asignacion_id))
+        if codigo:
+            silabos_qs = silabos_qs.filter(asignacion_plan__plan_de_estudio__codigo=codigo)
+        silabo = silabos_qs.order_by('-asignacion_plan__fecha_asignacion', 'encuentros').first()
         if not silabo:
-            print(f"No se encontró sílabo para el usuario y código {codigo}")
+            print(f"No se encontró sílabo para el usuario, código {codigo} y asignación {asignacion_id}")
             return JsonResponse({'error': f'No se encontró sílabo para el código {codigo}'}, status=404)
         print(f"Sílabo encontrado: ID={silabo.id}, Código={silabo.asignacion_plan.plan_de_estudio.codigo}")
 
-        # Generamos el Excel para este sílabo
-        print(f"Generando Excel para el sílabo ID={silabo.id}")
-
-        # Carga la plantilla de Excel desde storage
+    print(f"Generando Excel para el sílabo ID={silabo.id}")
+    try:
         wb = get_excel_template('plantilla_original.xlsx')
-
-        # Selecciona la segunda hoja de cálculo
         ws = wb.worksheets[1]  # Índice 1 para la segunda hoja
 
-        # Datos generales del sílabo que solo se escriben una vez
-        safe_write_cell(ws, 7, 4, silabo.asignacion_plan.usuario.first_name + " " + silabo.asignacion_plan.usuario.last_name)
-        safe_write_cell(ws, 5, 10, silabo.asignacion_plan.plan_de_estudio.codigo)
-        safe_write_cell(ws, 5, 11, silabo.asignacion_plan.plan_de_estudio.año)
-        safe_write_cell(ws, 5, 12, silabo.asignacion_plan.plan_de_estudio.trimestre)
-        safe_write_cell(ws, 5, 9, silabo.asignacion_plan.plan_de_estudio.asignatura.nombre)
+        asignacion_obj = silabo.asignacion_plan
+        silabos_relacionados = Silabo.objects.filter(
+            asignacion_plan=asignacion_obj
+        ).order_by('encuentros').prefetch_related('guia')
 
-        safe_write_cell(ws, 5, 6, silabo.asignacion_plan.plan_de_estudio.carrera.nombre)
-        safe_write_cell(ws, 5, 3, silabo.asignacion_plan.plan_de_estudio.carrera.codigo)
-        safe_write_cell(ws, 5, 4, silabo.asignacion_plan.plan_de_estudio.carrera.cine_2011)
-        safe_write_cell(ws, 5, 5, silabo.asignacion_plan.plan_de_estudio.carrera.cine_2013)
-        safe_write_cell(ws, 5, 7, silabo.asignacion_plan.plan_de_estudio.carrera.area_formacion)
-        safe_write_cell(ws, 5, 8, silabo.asignacion_plan.plan_de_estudio.carrera.area_disiplinaria)
+        print(f"Se encontraron {silabos_relacionados.count()} sílabos relacionados")
+        _poblar_hoja_excel_asignacion(
+            ws,
+            asignacion_obj.plan_de_estudio,
+            asignacion_obj.usuario,
+            silabos_relacionados,
+            max_silabos=11,
+        )
 
-        safe_write_cell(ws, 7, 7, silabo.asignacion_plan.plan_de_estudio.horas_presenciales)
-        safe_write_cell(ws, 7, 8, silabo.asignacion_plan.plan_de_estudio.horas_estudio_independiente)
-
-        safe_write_cell(ws, 7, 10, silabo.asignacion_plan.plan_de_estudio.pr.nombre if silabo.asignacion_plan.plan_de_estudio.pr else "N/A")
-        safe_write_cell(ws, 7, 11, silabo.asignacion_plan.plan_de_estudio.pc.nombre if silabo.asignacion_plan.plan_de_estudio.pc else "N/A")
-        safe_write_cell(ws, 7, 12, silabo.asignacion_plan.plan_de_estudio.cr.nombre if silabo.asignacion_plan.plan_de_estudio.cr else "N/A")
-
-        # Buscar todos los sílabos relacionados con la misma asignación de plan de estudio, ordenados por número de encuentro
-        try:
-                silabos_relacionados = Silabo.objects.filter(
-                    asignacion_plan=silabo.asignacion_plan
-                ).order_by('encuentros')
-
-                print(f"Se encontraron {silabos_relacionados.count()} sílabos relacionados")
-
-                # Definir la distancia en filas entre cada bloque de datos
-                rows_per_block = 46
-                rows_per_block_guia = 46
-
-                # Iterar sobre cada sílabo y escribir sus datos con el offset apropiado
-                for i, silabo_actual in enumerate(silabos_relacionados):
-                    if i >= 11:  # Limitar a 11 sílabos máximo como solicitado
-                        break
-
-                    print(f"Procesando sílabo {i+1}: Encuentro {silabo_actual.encuentros}")
-
-                    # Calcular el offset de filas para este sílabo
-                    row_num = i * rows_per_block
-
-                    # Escribir datos específicos del sílabo con el offset correspondiente
-                    safe_write_cell(ws, 11+row_num, 3, silabo_actual.unidad+" " + silabo_actual.nombre_de_la_unidad)
-
-                    safe_write_cell(ws, 12+row_num, 6, silabo_actual.objetivo_conceptual)
-                    safe_write_cell(ws, 13+row_num, 6, silabo_actual.objetivo_procedimental)
-                    safe_write_cell(ws, 18+row_num, 6, silabo_actual.objetivo_actitudinal)
-                    safe_write_cell(ws, 11+row_num, 7, silabo_actual.contenido_tematico)
-
-                    safe_write_cell(ws, 12+row_num, 8, silabo_actual.tipo_primer_momento)
-                    safe_write_cell(ws, 12+row_num, 9, silabo_actual.detalle_primer_momento)
-                    safe_write_cell(ws, 12+row_num, 10, silabo_actual.tiempo_primer_momento)
-                    safe_write_cell(ws, 12+row_num, 11, silabo_actual.recursos_primer_momento)
-
-                    safe_write_cell(ws, 15+row_num, 8, silabo_actual.tipo_segundo_momento_claseteoria)
-                    safe_write_cell(ws, 14+row_num, 9, silabo_actual.clase_teorica)
-                    safe_write_cell(ws, 17+row_num, 8, silabo_actual.tipo_segundo_momento_practica)
-                    safe_write_cell(ws, 16+row_num, 9, silabo_actual.clase_practica)
-                    safe_write_cell(ws, 14+row_num, 10, silabo_actual.tiempo_segundo_momento_teorica)
-                    safe_write_cell(ws, 16+row_num, 10, silabo_actual.tiempo_segundo_momento_practica)
-                    safe_write_cell(ws, 14+row_num, 11, silabo_actual.recursos_segundo_momento)
-
-                    safe_write_cell(ws, 19+row_num, 8, ", ".join(silabo_actual.tipo_tercer_momento[:2]))
-                    safe_write_cell(ws, 19+row_num, 9, silabo_actual.detalle_tercer_momento)
-                    safe_write_cell(ws, 19+row_num, 10, silabo_actual.tiempo_tercer_momento)
-                    safe_write_cell(ws, 19+row_num, 11, silabo_actual.recursos_tercer_momento)
-
-                    safe_write_cell(ws, 11+row_num, 12, ", ".join(silabo_actual.eje_transversal[:2]))
-                    safe_write_cell(ws, 12+row_num, 12, silabo_actual.detalle_eje_transversal)
-
-                    #evaluacion dinamica
-                    safe_write_cell(ws, 12+row_num, 14, silabo_actual.actividad_aprendizaje)
-                    safe_write_cell(ws, 13+row_num, 14, ", ".join(silabo_actual.tecnica_evaluacion[:2]))
-                    safe_write_cell(ws, 14+row_num, 14, ", ".join(silabo_actual.tipo_evaluacion[:2]))
-                    safe_write_cell(ws, 15+row_num, 14, silabo_actual.periodo_tiempo_programado)
-                    safe_write_cell(ws, 16+row_num, 14, silabo_actual.tiempo_minutos)
-                    safe_write_cell(ws, 17+row_num, 14, ", ".join(silabo_actual.agente_evaluador[:2]))
-                    safe_write_cell(ws, 18+row_num, 14, silabo_actual.instrumento_evaluacion)
-                    safe_write_cell(ws, 19+row_num, 14, silabo_actual.criterios_evaluacion)
-                    safe_write_cell(ws, 20+row_num, 14, silabo_actual.puntaje)
-
-                    # Datos de la guía de estudio independiente (si existe)
-                    if hasattr(silabo_actual, 'guia') and silabo_actual.guia is not None:
-                        guia = silabo_actual.guia  # Accedemos a la instancia de guía
-                        try:
-                            if i == 1:
-                                row_num_guia = 0
-
-                            row_num_guia = i * rows_per_block_guia
-
-                            safe_write_cell(ws, 23+row_num_guia, 2, guia.fecha if hasattr(guia, 'fecha') else "")
-                            safe_write_cell(ws, 23+row_num_guia, 3, f"{guia.unidad} {guia.nombre_de_la_unidad}" if hasattr(guia, 'unidad') and hasattr(guia, 'nombre_de_la_unidad') else "")
-
-                            safe_write_cell(ws, 23+row_num_guia, 4, guia.tipo_objetivo_1 if hasattr(guia, 'tipo_objetivo_1') else "")
-                            safe_write_cell(ws, 24+row_num_guia, 6, guia.objetivo_aprendizaje_1 if hasattr(guia, 'objetivo_aprendizaje_1') else "")
-                            safe_write_cell(ws, 24+row_num_guia, 7, guia.contenido_tematico_1 if hasattr(guia, 'contenido_tematico_1') else "")
-                            safe_write_cell(ws, 23+row_num_guia, 9, guia.actividad_aprendizaje_1)
-                            safe_write_cell(ws, 25+row_num_guia, 9, guia.tecnica_evaluacion_1)
-                            safe_write_cell(ws, 26+row_num_guia, 9, guia.tipo_evaluacion_1)
-                            safe_write_cell(ws, 27+row_num_guia, 9, guia.instrumento_evaluacion_1)
-                            safe_write_cell(ws, 28+row_num_guia, 9, guia.criterios_evaluacion_1)
-                            safe_write_cell(ws, 29+row_num_guia, 9, ", ".join(guia.agente_evaluador_1[:2]))
-                            safe_write_cell(ws, 23+row_num_guia, 10, guia.tiempo_minutos_1)
-                            safe_write_cell(ws, 23+row_num_guia, 11, guia.recursos_didacticos_1)
-                            safe_write_cell(ws, 23+row_num_guia, 13, guia.periodo_tiempo_programado_1)
-                            safe_write_cell(ws, 24+row_num_guia, 13, guia.puntaje_1)
-                            safe_write_cell(ws, 25+row_num_guia, 14, guia.fecha_entrega_1)
-
-                            safe_write_cell(ws, 31+row_num_guia, 4, guia.tipo_objetivo_2 if hasattr(guia, 'tipo_objetivo_2') else "")
-                            safe_write_cell(ws, 31+row_num_guia, 6, guia.objetivo_aprendizaje_2 if hasattr(guia, 'objetivo_aprendizaje_2') else "")
-                            safe_write_cell(ws, 31+row_num_guia, 7, guia.contenido_tematico_2 if hasattr(guia, 'contenido_tematico_2') else "")
-                            safe_write_cell(ws, 31+row_num_guia, 9, guia.actividad_aprendizaje_2)
-                            safe_write_cell(ws, 33+row_num_guia, 9, guia.tecnica_evaluacion_2)
-                            safe_write_cell(ws, 34+row_num_guia, 9, guia.tipo_evaluacion_2)
-                            safe_write_cell(ws, 35+row_num_guia, 9, guia.instrumento_evaluacion_2)
-                            safe_write_cell(ws, 36+row_num_guia, 9, guia.criterios_evaluacion_2)
-                            safe_write_cell(ws, 37+row_num_guia, 9, ", ".join(guia.agente_evaluador_2[:2]))
-                            safe_write_cell(ws, 31+row_num_guia, 10, guia.tiempo_minutos_2)
-                            safe_write_cell(ws, 31+row_num_guia, 11, guia.recursos_didacticos_2)
-                            safe_write_cell(ws, 31+row_num_guia, 13, guia.periodo_tiempo_programado_2)
-                            safe_write_cell(ws, 32+row_num_guia, 13, guia.puntaje_2)
-                            safe_write_cell(ws, 33+row_num_guia, 14, guia.fecha_entrega_2)
-
-                            safe_write_cell(ws, 39+row_num_guia, 4, guia.tipo_objetivo_3 if hasattr(guia, 'tipo_objetivo_3') else "")
-                            safe_write_cell(ws, 39+row_num_guia, 6, guia.objetivo_aprendizaje_3 if hasattr(guia, 'objetivo_aprendizaje_3') else "")
-                            safe_write_cell(ws, 39+row_num_guia, 7, guia.contenido_tematico_3 if hasattr(guia, 'contenido_tematico_3') else "")
-                            safe_write_cell(ws, 39+row_num_guia, 9, guia.actividad_aprendizaje_3)
-                            safe_write_cell(ws, 41+row_num_guia, 9, guia.tecnica_evaluacion_3)
-                            safe_write_cell(ws, 42+row_num_guia, 9, guia.tipo_evaluacion_3)
-                            safe_write_cell(ws, 43+row_num_guia, 9, guia.instrumento_evaluacion_3)
-                            safe_write_cell(ws, 44+row_num_guia, 9, guia.criterios_evaluacion_3)
-                            safe_write_cell(ws, 45+row_num_guia, 9, ", ".join(guia.agente_evaluador_3[:2]))
-                            safe_write_cell(ws, 39+row_num_guia, 10, guia.tiempo_minutos_3)
-                            safe_write_cell(ws, 39+row_num_guia, 11, guia.recursos_didacticos_3)
-                            safe_write_cell(ws, 39+row_num_guia, 13, guia.periodo_tiempo_programado_3)
-                            safe_write_cell(ws, 40+row_num_guia, 13, guia.puntaje_3)
-                            safe_write_cell(ws, 41+row_num_guia, 14, guia.fecha_entrega_3)
-
-                            safe_write_cell(ws, 47+row_num_guia, 4, guia.tipo_objetivo_4 if hasattr(guia, 'tipo_objetivo_1') else "")
-                            safe_write_cell(ws, 47+row_num_guia, 6, guia.objetivo_aprendizaje_4 if hasattr(guia, 'objetivo_aprendizaje_1') else "")
-                            safe_write_cell(ws, 47+row_num_guia, 7, guia.contenido_tematico_4 if hasattr(guia, 'contenido_tematico_1') else "")
-                            safe_write_cell(ws, 47+row_num_guia, 9, guia.actividad_aprendizaje_4)
-                            safe_write_cell(ws, 49+row_num_guia, 9, guia.tecnica_evaluacion_4)
-                            safe_write_cell(ws, 50+row_num_guia, 9, guia.tipo_evaluacion_4)
-                            safe_write_cell(ws, 51+row_num_guia, 9, guia.instrumento_evaluacion_4)
-                            safe_write_cell(ws, 52+row_num_guia, 9, guia.criterios_evaluacion_4)
-                            safe_write_cell(ws, 53+row_num_guia, 9, ", ".join(guia.agente_evaluador_4[:2]))
-                            safe_write_cell(ws, 47+row_num_guia, 10, guia.tiempo_minutos_4)
-                            safe_write_cell(ws, 47+row_num_guia, 11, guia.recursos_didacticos_4)
-                            safe_write_cell(ws, 47+row_num_guia, 13, guia.periodo_tiempo_programado_4)
-                            safe_write_cell(ws, 48+row_num_guia, 13, guia.puntaje_4)
-                            safe_write_cell(ws, 49+row_num_guia, 14, guia.fecha_entrega_4)
-
-
-
-
-                            # Podemos agregar más campos si es necesario
-                            print(f"Guía procesada correctamente para el sílabo {silabo_actual.encuentros}")
-                        except Exception as e:
-                            print(f"Error al procesar la guía: {str(e)}")
-                            # Continuamos con el siguiente sílabo sin interrumpir el proceso
-                print("Generando respuesta con el archivo Excel...")
-                # Guarda el archivo Excel en memoria
-                response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-                response['Content-Disposition'] = f'attachment; filename=silabo_{silabo.asignacion_plan.usuario.username+ " "+silabo.asignacion_plan.plan_de_estudio.asignatura.nombre}.xlsx'
-                wb.save(response)
-                print("Archivo Excel generado correctamente")
-                return response
-
-        except Exception as e:
-            print(f"Error específico durante la generación del Excel: {str(e)}")
-            import traceback
-            print(traceback.format_exc())
-            return JsonResponse({'error': f'Error al generar el Excel: {str(e)}'}, status=500)
-
-        except Silabo.DoesNotExist:
-            print(f"Error: No se encontró el sílabo con ID {silabo_id}")
-            return JsonResponse({'error': f'No se encontró el sílabo con ID {silabo_id}'}, status=404)
-        except Exception as e:
-            print(f"Error general al generar el Excel: {str(e)}")
-            import traceback
-            print(traceback.format_exc())
-            return JsonResponse({'error': f'Error al generar el Excel: {str(e)}'}, status=500)
-
-    # Si no se proporcionó un ID de sílabo o no se encontró, redirige a la página principal
-    from django.shortcuts import redirect
-    return redirect('plan_de_estudio')
+        print("Generando respuesta con el archivo Excel...")
+        response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        response['Content-Disposition'] = f'attachment; filename=silabo_{asignacion_obj.usuario.username + " " + asignacion_obj.plan_de_estudio.asignatura.nombre}.xlsx'
+        wb.save(response)
+        print("Archivo Excel generado correctamente")
+        return response
+    except Exception as e:
+        print(f"Error específico durante la generación del Excel: {str(e)}")
+        import traceback
+        print(traceback.format_exc())
+        return JsonResponse({'error': f'Error al generar el Excel: {str(e)}'}, status=500)
 
 
 @login_required
@@ -426,152 +393,12 @@ def generar_excel_admin(request, asignacion_id):
         # Selecciona la segunda hoja de cálculo (o la que necesites)
         ws = wb.worksheets[1]  # Índice 1 para la segunda hoja
 
-        # --- Escribir datos generales (usando asignacion_obj) ---
-        plan = asignacion_obj.plan_de_estudio
-        usuario = asignacion_obj.usuario
-        carrera = plan.carrera
-        asignatura = plan.asignatura
-
-        safe_write_cell(ws, 7, 4, f"{usuario.first_name} {usuario.last_name}")
-        safe_write_cell(ws, 5, 10, plan.codigo)
-        safe_write_cell(ws, 5, 11, plan.año)
-        safe_write_cell(ws, 5, 12, plan.trimestre)
-        safe_write_cell(ws, 5, 9, asignatura.nombre)
-
-        safe_write_cell(ws, 5, 6, carrera.nombre)
-        safe_write_cell(ws, 5, 3, carrera.codigo)
-        safe_write_cell(ws, 5, 4, carrera.cine_2011)
-        safe_write_cell(ws, 5, 5, carrera.cine_2013)
-        safe_write_cell(ws, 5, 7, carrera.area_formacion)
-        safe_write_cell(ws, 5, 8, carrera.area_disiplinaria)
-
-        safe_write_cell(ws, 7, 7, plan.horas_presenciales)
-        safe_write_cell(ws, 7, 8, plan.horas_estudio_independiente)
-
-        safe_write_cell(ws, 7, 10, plan.pr.nombre if plan.pr else "N/A")
-        safe_write_cell(ws, 7, 11, plan.pc.nombre if plan.pc else "N/A")
-        safe_write_cell(ws, 7, 12, plan.cr.nombre if plan.cr else "N/A")
-
-        # Definir la distancia en filas entre cada bloque de datos
-        rows_per_block = 46
-        rows_per_block_guia = 46
-
-        # --- Iterar sobre cada sílabo y escribir sus datos ---
-        for i, silabo_actual in enumerate(silabos_relacionados):
-            # if i >= 11: # Mantener el límite si es necesario
-            #     break
-
-            print(f"Procesando sílabo {i+1} (ID: {silabo_actual.id}): Encuentro {silabo_actual.encuentros}")
-
-            # Calcular el offset de filas para este sílabo
-            row_num = i * rows_per_block
-
-            # --- Escribir datos específicos del sílabo (igual que en generar_excel_original) ---
-            safe_write_cell(ws, 11+row_num, 3, f"{silabo_actual.unidad} {silabo_actual.nombre_de_la_unidad}")
-            safe_write_cell(ws, 12+row_num, 6, silabo_actual.objetivo_conceptual)
-            safe_write_cell(ws, 13+row_num, 6, silabo_actual.objetivo_procedimental)
-            safe_write_cell(ws, 18+row_num, 6, silabo_actual.objetivo_actitudinal)
-            safe_write_cell(ws, 11+row_num, 7, silabo_actual.contenido_tematico)
-            safe_write_cell(ws, 12+row_num, 8, silabo_actual.tipo_primer_momento)
-            safe_write_cell(ws, 12+row_num, 9, silabo_actual.detalle_primer_momento)
-            safe_write_cell(ws, 12+row_num, 10, silabo_actual.tiempo_primer_momento)
-            safe_write_cell(ws, 12+row_num, 11, silabo_actual.recursos_primer_momento)
-            safe_write_cell(ws, 15+row_num, 8, silabo_actual.tipo_segundo_momento_claseteoria)
-            safe_write_cell(ws, 14+row_num, 9, silabo_actual.clase_teorica)
-            safe_write_cell(ws, 17+row_num, 8, silabo_actual.tipo_segundo_momento_practica)
-            safe_write_cell(ws, 16+row_num, 9, silabo_actual.clase_practica)
-            safe_write_cell(ws, 14+row_num, 10, silabo_actual.tiempo_segundo_momento_teorica)
-            safe_write_cell(ws, 16+row_num, 10, silabo_actual.tiempo_segundo_momento_practica)
-            safe_write_cell(ws, 14+row_num, 11, silabo_actual.recursos_segundo_momento)
-            safe_write_cell(ws, 19+row_num, 8, ", ".join(silabo_actual.tipo_tercer_momento[:2] if silabo_actual.tipo_tercer_momento else []))
-            safe_write_cell(ws, 19+row_num, 9, silabo_actual.detalle_tercer_momento)
-            safe_write_cell(ws, 19+row_num, 10, silabo_actual.tiempo_tercer_momento)
-            safe_write_cell(ws, 19+row_num, 11, silabo_actual.recursos_tercer_momento)
-            safe_write_cell(ws, 11+row_num, 12, ", ".join(silabo_actual.eje_transversal[:2] if silabo_actual.eje_transversal else []))
-            safe_write_cell(ws, 12+row_num, 12, silabo_actual.detalle_eje_transversal)
-            safe_write_cell(ws, 12+row_num, 14, silabo_actual.actividad_aprendizaje)
-            safe_write_cell(ws, 13+row_num, 14, ", ".join(silabo_actual.tecnica_evaluacion[:2] if silabo_actual.tecnica_evaluacion else []))
-            safe_write_cell(ws, 14+row_num, 14, ", ".join(silabo_actual.tipo_evaluacion[:2] if silabo_actual.tipo_evaluacion else []))
-            safe_write_cell(ws, 15+row_num, 14, silabo_actual.periodo_tiempo_programado)
-            safe_write_cell(ws, 16+row_num, 14, silabo_actual.tiempo_minutos)
-            safe_write_cell(ws, 17+row_num, 14, ", ".join(silabo_actual.agente_evaluador[:2] if silabo_actual.agente_evaluador else []))
-            safe_write_cell(ws, 18+row_num, 14, silabo_actual.instrumento_evaluacion)
-            safe_write_cell(ws, 19+row_num, 14, silabo_actual.criterios_evaluacion)
-            safe_write_cell(ws, 20+row_num, 14, silabo_actual.puntaje)
-
-            # --- Datos de la guía de estudio independiente (si existe) ---
-            if hasattr(silabo_actual, 'guia') and silabo_actual.guia is not None:
-                guia = silabo_actual.guia
-                try:
-                    row_num_guia = i * rows_per_block_guia # Calcular offset para la guía
-
-                    # --- Escribir datos de la guía (igual que en generar_excel_original) ---
-                    safe_write_cell(ws, 23+row_num_guia, 2, guia.fecha if hasattr(guia, 'fecha') else "")
-                    safe_write_cell(ws, 23+row_num_guia, 3, f"{guia.unidad} {guia.nombre_de_la_unidad}" if hasattr(guia, 'unidad') and hasattr(guia, 'nombre_de_la_unidad') else "")
-                    safe_write_cell(ws, 23+row_num_guia, 4, guia.tipo_objetivo_1 if hasattr(guia, 'tipo_objetivo_1') else "")
-                    safe_write_cell(ws, 24+row_num_guia, 6, guia.objetivo_aprendizaje_1 if hasattr(guia, 'objetivo_aprendizaje_1') else "")
-                    safe_write_cell(ws, 24+row_num_guia, 7, guia.contenido_tematico_1 if hasattr(guia, 'contenido_tematico_1') else "")
-                    safe_write_cell(ws, 23+row_num_guia, 9, guia.actividad_aprendizaje_1)
-                    safe_write_cell(ws, 25+row_num_guia, 9, guia.tecnica_evaluacion_1)
-                    safe_write_cell(ws, 26+row_num_guia, 9, guia.tipo_evaluacion_1)
-                    safe_write_cell(ws, 27+row_num_guia, 9, guia.instrumento_evaluacion_1)
-                    safe_write_cell(ws, 28+row_num_guia, 9, guia.criterios_evaluacion_1)
-                    safe_write_cell(ws, 29+row_num_guia, 9, ", ".join(guia.agente_evaluador_1[:2] if guia.agente_evaluador_1 else []))
-                    safe_write_cell(ws, 23+row_num_guia, 10, guia.tiempo_minutos_1)
-                    safe_write_cell(ws, 23+row_num_guia, 11, guia.recursos_didacticos_1)
-                    safe_write_cell(ws, 23+row_num_guia, 13, guia.periodo_tiempo_programado_1)
-                    safe_write_cell(ws, 24+row_num_guia, 13, guia.puntaje_1)
-                    safe_write_cell(ws, 25+row_num_guia, 14, guia.fecha_entrega_1)
-                    safe_write_cell(ws, 31+row_num_guia, 4, guia.tipo_objetivo_2 if hasattr(guia, 'tipo_objetivo_2') else "")
-                    safe_write_cell(ws, 31+row_num_guia, 6, guia.objetivo_aprendizaje_2 if hasattr(guia, 'objetivo_aprendizaje_2') else "")
-                    safe_write_cell(ws, 31+row_num_guia, 7, guia.contenido_tematico_2 if hasattr(guia, 'contenido_tematico_2') else "")
-                    safe_write_cell(ws, 31+row_num_guia, 9, guia.actividad_aprendizaje_2)
-                    safe_write_cell(ws, 33+row_num_guia, 9, guia.tecnica_evaluacion_2)
-                    safe_write_cell(ws, 34+row_num_guia, 9, guia.tipo_evaluacion_2)
-                    safe_write_cell(ws, 35+row_num_guia, 9, guia.instrumento_evaluacion_2)
-                    safe_write_cell(ws, 36+row_num_guia, 9, guia.criterios_evaluacion_2)
-                    safe_write_cell(ws, 37+row_num_guia, 9, ", ".join(guia.agente_evaluador_2[:2] if guia.agente_evaluador_2 else []))
-                    safe_write_cell(ws, 31+row_num_guia, 10, guia.tiempo_minutos_2)
-                    safe_write_cell(ws, 31+row_num_guia, 11, guia.recursos_didacticos_2)
-                    safe_write_cell(ws, 31+row_num_guia, 13, guia.periodo_tiempo_programado_2)
-                    safe_write_cell(ws, 32+row_num_guia, 13, guia.puntaje_2)
-                    safe_write_cell(ws, 33+row_num_guia, 14, guia.fecha_entrega_2)
-                    safe_write_cell(ws, 39+row_num_guia, 4, guia.tipo_objetivo_3 if hasattr(guia, 'tipo_objetivo_3') else "")
-                    safe_write_cell(ws, 39+row_num_guia, 6, guia.objetivo_aprendizaje_3 if hasattr(guia, 'objetivo_aprendizaje_3') else "")
-                    safe_write_cell(ws, 39+row_num_guia, 7, guia.contenido_tematico_3 if hasattr(guia, 'contenido_tematico_3') else "")
-                    safe_write_cell(ws, 39+row_num_guia, 9, guia.actividad_aprendizaje_3)
-                    safe_write_cell(ws, 41+row_num_guia, 9, guia.tecnica_evaluacion_3)
-                    safe_write_cell(ws, 42+row_num_guia, 9, guia.tipo_evaluacion_3)
-                    safe_write_cell(ws, 43+row_num_guia, 9, guia.instrumento_evaluacion_3)
-                    safe_write_cell(ws, 44+row_num_guia, 9, guia.criterios_evaluacion_3)
-                    safe_write_cell(ws, 45+row_num_guia, 9, ", ".join(guia.agente_evaluador_3[:2] if guia.agente_evaluador_3 else []))
-                    safe_write_cell(ws, 39+row_num_guia, 10, guia.tiempo_minutos_3)
-                    safe_write_cell(ws, 39+row_num_guia, 11, guia.recursos_didacticos_3)
-                    safe_write_cell(ws, 39+row_num_guia, 13, guia.periodo_tiempo_programado_3)
-                    safe_write_cell(ws, 40+row_num_guia, 13, guia.puntaje_3)
-                    safe_write_cell(ws, 41+row_num_guia, 14, guia.fecha_entrega_3)
-                    safe_write_cell(ws, 47+row_num_guia, 4, guia.tipo_objetivo_4 if hasattr(guia, 'tipo_objetivo_4') else "") # Corrección: Usar tipo_objetivo_4
-                    safe_write_cell(ws, 47+row_num_guia, 6, guia.objetivo_aprendizaje_4 if hasattr(guia, 'objetivo_aprendizaje_4') else "") # Corrección: Usar objetivo_aprendizaje_4
-                    safe_write_cell(ws, 47+row_num_guia, 7, guia.contenido_tematico_4 if hasattr(guia, 'contenido_tematico_4') else "") # Corrección: Usar contenido_tematico_4
-                    safe_write_cell(ws, 47+row_num_guia, 9, guia.actividad_aprendizaje_4)
-                    safe_write_cell(ws, 49+row_num_guia, 9, guia.tecnica_evaluacion_4)
-                    safe_write_cell(ws, 50+row_num_guia, 9, guia.tipo_evaluacion_4)
-                    safe_write_cell(ws, 51+row_num_guia, 9, guia.instrumento_evaluacion_4)
-                    safe_write_cell(ws, 52+row_num_guia, 9, guia.criterios_evaluacion_4)
-                    safe_write_cell(ws, 53+row_num_guia, 9, ", ".join(guia.agente_evaluador_4[:2] if guia.agente_evaluador_4 else []))
-                    safe_write_cell(ws, 47+row_num_guia, 10, guia.tiempo_minutos_4)
-                    safe_write_cell(ws, 47+row_num_guia, 11, guia.recursos_didacticos_4)
-                    safe_write_cell(ws, 47+row_num_guia, 13, guia.periodo_tiempo_programado_4)
-                    safe_write_cell(ws, 48+row_num_guia, 13, guia.puntaje_4)
-                    safe_write_cell(ws, 49+row_num_guia, 14, guia.fecha_entrega_4)
-
-                    print(f"Guía (ID: {guia.id}) procesada correctamente para el sílabo {silabo_actual.encuentros}")
-                except Exception as e:
-                    print(f"Error al procesar la guía del sílabo {silabo_actual.id}: {str(e)}")
-                    # Continuamos con el siguiente sílabo sin interrumpir el proceso
-            else:
-                print(f"El sílabo {silabo_actual.id} no tiene guía asociada.")
-
+        _poblar_hoja_excel_asignacion(
+            ws,
+            asignacion_obj.plan_de_estudio,
+            asignacion_obj.usuario,
+            silabos_relacionados,
+        )
 
         # --- Guarda el archivo Excel en memoria y genera la respuesta ---
         print("Generando respuesta con el archivo Excel...")

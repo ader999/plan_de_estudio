@@ -10,7 +10,6 @@ import re
 import zipfile
 
 from django.conf import settings
-from django.core.files.storage import default_storage
 from docx import Document
 from docx.enum.section import WD_ORIENT
 from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
@@ -19,7 +18,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
-from .template_utils import get_docx_template
+from .template_utils import get_docx_template, leer_bytes_storage
 
 # Anchos exactos (dxa) de la plantilla oficial UML (suma = 14108 dxa = 9.80 in)
 COL_WIDTHS_DXA = (4443, 4762, 3745, 1158)
@@ -330,15 +329,9 @@ def _cargar_logo_uml_bytes():
     2) docx_templates/logo_uml.png en el repositorio local
     3) Extracción directa de word/media/image1.png desde plantilla_proyecto_examen.docx
     """
-    storage_path = 'docx_templates/logo_uml.png'
-    if default_storage.exists(storage_path):
-        try:
-            with default_storage.open(storage_path, 'rb') as f:
-                data = f.read()
-                if data:
-                    return io.BytesIO(data)
-        except Exception:
-            pass
+    storage_data = leer_bytes_storage('docx_templates/logo_uml.png')
+    if storage_data:
+        return io.BytesIO(storage_data)
 
     local_logo = Path(settings.BASE_DIR) / 'docx_templates' / 'logo_uml.png'
     if local_logo.exists():

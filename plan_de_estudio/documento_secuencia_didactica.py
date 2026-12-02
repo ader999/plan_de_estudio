@@ -61,21 +61,31 @@ def generar_documento_secuencia_didactica(silabos_agrupados, usuario, año_actua
         año_actual = datetime.datetime.now().year
     
     # Procesar cada grupo de sílabos
-    for codigo, silabos_grupo in silabos_agrupados.items():
+    for idx_grupo, (_, silabos_grupo) in enumerate(silabos_agrupados.items()):
         # Ordenar los sílabos por número de encuentro
         silabos_grupo.sort(key=lambda s: s.encuentros)
         
         # Información de la asignatura
         if silabos_grupo:
+            if idx_grupo > 0:
+                doc.add_page_break()
+
             primer_silabo = silabos_grupo[0]
+            asignacion = primer_silabo.asignacion_plan
+            plan = asignacion.plan_de_estudio
+            mediador = (
+                asignacion.usuario.get_full_name() or asignacion.usuario.username
+            ) if getattr(asignacion, "usuario", None) else usuario
             
             # Añadir sección de la asignatura
-            doc.add_heading(f'Asignatura: {primer_silabo.asignacion_plan.plan_de_estudio.asignatura}', 2)
-            doc.add_paragraph(f'Código: {primer_silabo.asignacion_plan.plan_de_estudio.codigo}')
-            doc.add_paragraph(f'Carrera: {primer_silabo.asignacion_plan.plan_de_estudio.carrera.nombre}')
-            doc.add_paragraph(f'Año académico: {primer_silabo.asignacion_plan.plan_de_estudio.año}')
-            doc.add_paragraph(f'Trimestre: {primer_silabo.asignacion_plan.plan_de_estudio.trimestre}')
-            doc.add_paragraph(f'Mediador: {usuario}')
+            doc.add_heading(f'Asignatura: {plan.asignatura}', 2)
+            doc.add_paragraph(f'Código: {plan.codigo}')
+            doc.add_paragraph(f'Carrera: {plan.carrera.nombre}')
+            doc.add_paragraph(f'Año académico: {plan.año}')
+            doc.add_paragraph(f'Trimestre: {plan.trimestre}')
+            if getattr(asignacion, "trimestre_lectivo", None):
+                doc.add_paragraph(f'Trimestre lectivo: {asignacion.trimestre_lectivo_display}')
+            doc.add_paragraph(f'Mediador: {mediador}')
             doc.add_paragraph(f'Año Lectivo: {año_actual}')
             
             # Procesar cada sílabo (encuentro) del grupo
@@ -98,13 +108,13 @@ def generar_documento_secuencia_didactica(silabos_agrupados, usuario, año_actua
                 tabla_datos.cell(0, 0).text = 'N° de guía:'
                 tabla_datos.cell(0, 1).text = str(silabo.encuentros)
                 tabla_datos.cell(1, 0).text = 'Fecha:'
-                tabla_datos.cell(1, 1).text = silabo.fecha.strftime('%d/%m/%Y')
+                tabla_datos.cell(1, 1).text = silabo.fecha.strftime('%d/%m/%Y') if silabo.fecha else "—"
                 tabla_datos.cell(2, 0).text = 'Sede:'
                 tabla_datos.cell(2, 1).text = 'Jalapa'
                 tabla_datos.cell(3, 0).text = 'Unidad:'
-                tabla_datos.cell(3, 1).text = f'{silabo.unidad}. {silabo.nombre_de_la_unidad}'
+                tabla_datos.cell(3, 1).text = f'{_texto_campo(silabo.unidad)}. {_texto_campo(silabo.nombre_de_la_unidad)}'
                 tabla_datos.cell(4, 0).text = 'Trimestre:'
-                tabla_datos.cell(4, 1).text = silabo.asignacion_plan.plan_de_estudio.trimestre
+                tabla_datos.cell(4, 1).text = _texto_campo(silabo.asignacion_plan.plan_de_estudio.trimestre)
                 
                 # Centrar título de unidad
                 doc.add_heading('NOMBRE DE LA UNIDAD', 3).alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -112,7 +122,7 @@ def generar_documento_secuencia_didactica(silabos_agrupados, usuario, año_actua
                 # Tabla de nombre de unidad
                 tabla_unidad = doc.add_table(rows=1, cols=1)
                 tabla_unidad.style = 'Table Grid'
-                tabla_unidad.cell(0, 0).text = f'{silabo.unidad}. {silabo.nombre_de_la_unidad}'
+                tabla_unidad.cell(0, 0).text = f'{_texto_campo(silabo.unidad)}. {_texto_campo(silabo.nombre_de_la_unidad)}'
                 set_cell_text_center(tabla_unidad.cell(0, 0))
                 
                 # Objetivos de la unidad
@@ -121,11 +131,11 @@ def generar_documento_secuencia_didactica(silabos_agrupados, usuario, año_actua
                 tabla_objetivos = doc.add_table(rows=3, cols=2)
                 tabla_objetivos.style = 'Table Grid'
                 tabla_objetivos.cell(0, 0).text = 'Conceptual'
-                tabla_objetivos.cell(0, 1).text = silabo.objetivo_conceptual
+                tabla_objetivos.cell(0, 1).text = _texto_campo(silabo.objetivo_conceptual)
                 tabla_objetivos.cell(1, 0).text = 'Procedimental'
-                tabla_objetivos.cell(1, 1).text = silabo.objetivo_procedimental
+                tabla_objetivos.cell(1, 1).text = _texto_campo(silabo.objetivo_procedimental)
                 tabla_objetivos.cell(2, 0).text = 'Actitudinal'
-                tabla_objetivos.cell(2, 1).text = silabo.objetivo_actitudinal
+                tabla_objetivos.cell(2, 1).text = _texto_campo(silabo.objetivo_actitudinal)
                 
                 # Establecer ancho de la primera columna
                 for row in tabla_objetivos.rows:
@@ -148,7 +158,7 @@ def generar_documento_secuencia_didactica(silabos_agrupados, usuario, año_actua
                 # Contenido de la tabla
                 # Contenido temático ocupa 6 filas
                 tabla_mediacion.cell(1, 0).merge(tabla_mediacion.cell(6, 0))
-                tabla_mediacion.cell(1, 0).text = silabo.contenido_tematico
+                tabla_mediacion.cell(1, 0).text = _texto_campo(silabo.contenido_tematico)
                 
                 # Primer momento
                 tabla_mediacion.cell(1, 1).merge(tabla_mediacion.cell(2, 1))
@@ -260,11 +270,13 @@ def generar_documento_secuencia_didactica(silabos_agrupados, usuario, año_actua
                 
                 # Añadir GUÍA AUTODIDÁCTICA DE APRENDIZAJE si existe una guía asociada
                 try:
-                    # Intentar obtener la guía asociada al sílabo
-                    guias = Guia.objects.filter(silabo=silabo)
-                    
-                    if guias.exists():
-                        guia = guias.first()
+                    # Intentar obtener la guía asociada al sílabo usando prefetch si existe
+                    prefetched_guias = list(silabo.guias.all()) if hasattr(silabo, 'guias') else []
+                    guia = prefetched_guias[0] if prefetched_guias else getattr(silabo, 'guia', None)
+                    if guia is None:
+                        guia = Guia.objects.filter(silabo=silabo).first()
+
+                    if guia is not None:
                         
                         doc.add_heading('GUÍA AUTODIDÁCTICA DE APRENDIZAJE', 3).alignment = WD_ALIGN_PARAGRAPH.CENTER
                         

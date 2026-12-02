@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import unicodedata
 from dotenv import load_dotenv
 import logging
 import datetime  # Añadido para usar datetime.now()
@@ -57,62 +58,141 @@ load_dotenv()
 # La configuración de API se maneja localmente en cada servicio mediante genai.Client()
 
 
-@login_required
-def detalle_silabo(request, codigo=None):
-    # Obtiene el usuario autenticado
-    usuario_autenticado = request.user
-    nombre_de_usuario = request.user.get_full_name()
+def _resolver_silabos_filtrados(request, codigo=None):
+    """
+    Resuelve los sílabos del usuario autenticado aplicando filtros opcionales de
+    `asignacion_id` y `codigo` (URL o querystring), validando permisos de acceso.
+    """
+    codigo = (codigo or request.GET.get("codigo") or "").strip() or None
+    asignacion_raw = (request.GET.get("asignacion_id") or "").strip()
+    asignacion_obj = None
 
-    # Obtener código desde URL o parámetros GET
-    if not codigo:
-        codigo = request.GET.get('codigo')
+    if asignacion_raw:
+        if not asignacion_raw.isdigit():
+            return (
+                Silabo.objects.none(),
+                codigo,
+                None,
+                HttpResponse("Identificador de asignación inválido.", status=400),
+            )
+        asignacion_obj = get_object_or_404(
+            AsignacionPlanEstudio.objects.select_related(
+                "usuario",
+                "plan_de_estudio",
+                "plan_de_estudio__asignatura",
+                "plan_de_estudio__carrera",
+            ),
+            pk=int(asignacion_raw),
+        )
+        es_autorizado = (
+            request.user.is_staff
+            or request.user.is_superuser
+            or asignacion_obj.usuario_id == request.user.id
+        )
+        if not es_autorizado:
+            return (
+                Silabo.objects.none(),
+                codigo,
+                asignacion_obj,
+                HttpResponse("No tienes permiso para acceder a esta asignación.", status=403),
+            )
+        silabos = Silabo.objects.filter(asignacion_plan=asignacion_obj)
+    else:
+        asignaciones = AsignacionPlanEstudio.objects.filter(usuario=request.user)
+        silabos = Silabo.objects.filter(asignacion_plan__in=asignaciones)
 
-    # Primero obtenemos las asignaciones del usuario autenticado
-    asignaciones = AsignacionPlanEstudio.objects.filter(usuario=usuario_autenticado)
-
-    # Luego obtenemos los silabos relacionados con esas asignaciones
-    silabos = Silabo.objects.filter(asignacion_plan__in=asignaciones)
-
-    # Si se especifica un código, filtrar solo por ese código
     if codigo:
         silabos = silabos.filter(asignacion_plan__plan_de_estudio__codigo=codigo)
 
-    # Crear un diccionario para agrupar los silabos por código de plan de estudio
-    silabos_agrupados = {}
+    silabos = (
+        silabos.select_related(
+            "asignacion_plan",
+            "asignacion_plan__usuario",
+            "asignacion_plan__plan_de_estudio",
+            "asignacion_plan__plan_de_estudio__asignatura",
+            "asignacion_plan__plan_de_estudio__carrera",
+            "guia",
+        )
+        .prefetch_related("guias")
+        .order_by("-asignacion_plan__fecha_asignacion", "encuentros")
+    )
+    return silabos, codigo, asignacion_obj, None
 
+
+def _agrupar_silabos(silabos, por_asignacion=False, max_guias=None):
+    """
+    Agrupa sílabos por código de plan o por asignación, ordenando por encuentro
+    y acotando al máximo estándar de 11 encuentros por grupo.
+    """
+    silabos_agrupados = {}
     for silabo in silabos:
-        # Si el sílabo no tiene asignación de plan o plan de estudio, continuamos al siguiente
         if not silabo.asignacion_plan or not silabo.asignacion_plan.plan_de_estudio:
             continue
+        if (
+            max_guias is not None
+            and silabo.encuentros > max_guias
+            and not silabo.guia_id
+            and not silabo.guias.all()
+        ):
+            continue
 
-        # Usamos el código del plan de estudio como clave
-        codigo_silabo = silabo.asignacion_plan.plan_de_estudio.codigo
+        clave = (
+            silabo.asignacion_plan_id
+            if por_asignacion
+            else silabo.asignacion_plan.plan_de_estudio.codigo
+        )
+        if clave not in silabos_agrupados:
+            silabos_agrupados[clave] = []
 
-        # Si el código no existe en el diccionario, lo creamos
-        if codigo_silabo not in silabos_agrupados:
-            silabos_agrupados[codigo_silabo] = []
-
-        # Añadimos información útil al silabo para su uso en las plantillas
         silabo.asignatura = silabo.asignacion_plan.plan_de_estudio.asignatura
         silabo.carrera = silabo.asignacion_plan.plan_de_estudio.carrera
         silabo.plan_de_estudio = silabo.asignacion_plan.plan_de_estudio
+        silabos_agrupados[clave].append(silabo)
 
-        # Agregamos el sílabo a la lista correspondiente
-        silabos_agrupados[codigo_silabo].append(silabo)
-
-    # Para cada grupo de sílabos, añadimos información adicional
-    for codigo_grupo, grupo in silabos_agrupados.items():
-        # Ordenar por número de encuentro
+    for clave, grupo in silabos_agrupados.items():
         grupo.sort(key=lambda s: s.encuentros)
-        # Limitar a un máximo de 11 encuentros según el estándar académico
-        silabos_agrupados[codigo_grupo] = grupo[:11]
+        silabos_agrupados[clave] = grupo[:TOTAL_ENCUENTROS_SILABO]
 
-    # Obtener el año actual
+    return silabos_agrupados
+
+
+def _limpiar_segmento_archivo(texto):
+    """Normaliza un texto a ASCII seguro para nombres de archivo en Content-Disposition."""
+    normalizado = unicodedata.normalize("NFKD", str(texto or ""))
+    solo_ascii = normalizado.encode("ascii", "ignore").decode("ascii")
+    limpio = re.sub(r"[^A-Za-z0-9_-]+", "_", solo_ascii).strip("_")
+    return re.sub(r"_+", "_", limpio)
+
+
+@login_required
+def detalle_silabo(request, codigo=None):
+    nombre_de_usuario = request.user.get_full_name()
+    silabos, _, _, error_response = _resolver_silabos_filtrados(request, codigo=codigo)
+    if error_response is not None:
+        return error_response
+
+    silabos_agrupados = _agrupar_silabos(silabos)
     año_actual = datetime.datetime.now().year
-
-    context = {"silabos_agrupados": silabos_agrupados, "usuario": nombre_de_usuario, "año_actual": año_actual}
-
+    context = {
+        "silabos_agrupados": silabos_agrupados,
+        "usuario": nombre_de_usuario,
+        "año_actual": año_actual,
+    }
     return render(request, "detalle_silabo_completo.html", context)
+
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_file_url(field_file):
+    """Obtiene la URL de un FileField sin romper la vista si el almacenamiento falla."""
+    if not field_file or not getattr(field_file, "name", ""):
+        return None
+    try:
+        return field_file.url
+    except Exception as exc:
+        logger.warning("No se pudo resolver URL en storage para '%s': %s", field_file.name, exc)
+        return None
 
 
 @login_required
@@ -136,6 +216,8 @@ def inicio(request):
     asignaciones_pendientes = []
     asignaciones_completadas = []
     for a in asignaciones:
+        a.plan_tematico_url = _safe_file_url(a.plan_de_estudio.plan_tematico)
+        a.documento_adjunto_url = _safe_file_url(a.plan_de_estudio.documento_adjunto)
         examenes_map = {ex.numero_evaluacion: ex for ex in a.examenes_set.all()}
         a.estado_examenes = obtener_estado_examenes_asignacion(
             a, max_guias=max_guias, examenes_por_eval=examenes_map
@@ -249,134 +331,37 @@ def plan_estudio(request):
 
 @login_required
 def guia_autodidactica(request, codigo=None):
-    # Obtiene el usuario autenticado
-    usuario_autenticado = request.user
     nombre_de_usuario = request.user.get_full_name()
     max_guias = obtener_max_encuentros_guia()
 
-    # Obtener código desde URL o parámetros GET
-    if not codigo:
-        codigo = request.GET.get('codigo')
+    silabos, _, _, error_response = _resolver_silabos_filtrados(request, codigo=codigo)
+    if error_response is not None:
+        return error_response
 
-    # Primero obtenemos las asignaciones del usuario autenticado
-    asignaciones = AsignacionPlanEstudio.objects.filter(usuario=usuario_autenticado)
-
-    # Luego obtenemos los silabos relacionados con esas asignaciones
-    silabos = Silabo.objects.filter(asignacion_plan__in=asignaciones).prefetch_related('guias')
-
-    # Si se especifica un código, filtrar solo por ese código
-    if codigo:
-        silabos = silabos.filter(asignacion_plan__plan_de_estudio__codigo=codigo)
-
-    # Crear un diccionario para agrupar los silabos por código de plan de estudio
-    silabos_agrupados = {}
-
-    for silabo in silabos:
-        # Si el sílabo no tiene asignación de plan o plan de estudio, continuamos al siguiente
-        if not silabo.asignacion_plan or not silabo.asignacion_plan.plan_de_estudio:
-            continue
-
-        # Omitir encuentros que no requieren guía (ej. E11) salvo que ya exista guía histórica
-        if silabo.encuentros > max_guias and not silabo.guia_id and not silabo.guias.exists():
-            continue
-
-        # Usamos el código del plan de estudio como clave
-        codigo_silabo = silabo.asignacion_plan.plan_de_estudio.codigo
-
-        # Si el código no existe en el diccionario, lo creamos
-        if codigo_silabo not in silabos_agrupados:
-            silabos_agrupados[codigo_silabo] = []
-
-        # Añadimos información útil al silabo para su uso en las plantillas
-        silabo.asignatura = silabo.asignacion_plan.plan_de_estudio.asignatura
-        silabo.carrera = silabo.asignacion_plan.plan_de_estudio.carrera
-        silabo.plan_de_estudio = silabo.asignacion_plan.plan_de_estudio
-
-        # Agregamos el sílabo a la lista correspondiente
-        silabos_agrupados[codigo_silabo].append(silabo)
-
-    # Para cada grupo de sílabos, añadimos información adicional
-    for codigo_grupo, grupo in silabos_agrupados.items():
-        # Ordenar por número de encuentro
-        grupo.sort(key=lambda s: s.encuentros)
-        # Limitar a un máximo de 11 encuentros según el estándar académico
-        silabos_agrupados[codigo_grupo] = grupo[:11]
-
-    # Obtener el año actual
+    silabos_agrupados = _agrupar_silabos(silabos, max_guias=max_guias)
     año_actual = datetime.datetime.now().year
-
-    context = {"silabos_agrupados": silabos_agrupados, "usuario": nombre_de_usuario, "año_actual": año_actual}
-
+    context = {
+        "silabos_agrupados": silabos_agrupados,
+        "usuario": nombre_de_usuario,
+        "año_actual": año_actual,
+    }
     return render(request, "guia_autodidactica_completa.html", context)
 
 
-import datetime # Ensure datetime is imported
-
 @login_required
 def secuencia_didactica(request, codigo=None):
-    # Obtiene el usuario autenticado
-    usuario_autenticado = request.user
     nombre_de_usuario = request.user.get_full_name()
-    print(f"[DEBUG] Secuencia Didáctica View - User: {usuario_autenticado.username}")
+    silabos, _, _, error_response = _resolver_silabos_filtrados(request, codigo=codigo)
+    if error_response is not None:
+        return error_response
 
-    # Obtener código desde URL o parámetros GET
-    if not codigo:
-        codigo = request.GET.get('codigo')
-    print(f"[DEBUG] Secuencia Didáctica View - Plan Code (codigo): {codigo}")
-
-    # Primero obtenemos las asignaciones del usuario autenticado
-    asignaciones = AsignacionPlanEstudio.objects.filter(usuario=usuario_autenticado)
-    print(f"[DEBUG] Secuencia Didáctica View - Found {asignaciones.count()} asignaciones for user {usuario_autenticado.username}")
-
-    # Luego obtenemos los silabos relacionados con esas asignaciones
-    silabos = Silabo.objects.filter(asignacion_plan__in=asignaciones).prefetch_related('guias')
-    print(f"[DEBUG] Secuencia Didáctica View - Found {silabos.count()} silabos initially for user's asignaciones")
-
-    # Si se especifica un código, filtrar solo por ese código
-    if codigo:
-        silabos = silabos.filter(asignacion_plan__plan_de_estudio__codigo=codigo)
-        print(f"[DEBUG] Secuencia Didáctica View - Found {silabos.count()} silabos after filtering by codigo '{codigo}'")
-    else:
-        print("[DEBUG] Secuencia Didáctica View - No codigo provided, not filtering silabos by plan code.")
-
-    # Crear un diccionario para agrupar los silabos por código de plan de estudio
-    silabos_agrupados = {}
-
-    for silabo in silabos:
-        # Si el sílabo no tiene asignación de plan o plan de estudio, continuamos al siguiente
-        if not silabo.asignacion_plan or not silabo.asignacion_plan.plan_de_estudio:
-            continue
-
-        # Usamos el código del plan de estudio como clave
-        codigo_silabo = silabo.asignacion_plan.plan_de_estudio.codigo
-
-        # Si el código no existe en el diccionario, lo creamos
-        if codigo_silabo not in silabos_agrupados:
-            silabos_agrupados[codigo_silabo] = []
-
-        # Añadimos información útil al silabo para su uso en las plantillas
-        silabo.asignatura = silabo.asignacion_plan.plan_de_estudio.asignatura
-        silabo.carrera = silabo.asignacion_plan.plan_de_estudio.carrera
-        silabo.plan_de_estudio = silabo.asignacion_plan.plan_de_estudio
-
-        # Agregamos el sílabo a la lista correspondiente
-        silabos_agrupados[codigo_silabo].append(silabo)
-
-    # Para cada grupo de sílabos, añadimos información adicional
-    for codigo_grupo, grupo in silabos_agrupados.items():
-        # Ordenar por número de encuentro
-        grupo.sort(key=lambda s: s.encuentros)
-        # Limitar a un máximo de 11 encuentros según el estándar académico
-        silabos_agrupados[codigo_grupo] = grupo[:11]
-
-    # Obtener el año actual
+    silabos_agrupados = _agrupar_silabos(silabos)
     año_actual = datetime.datetime.now().year
-
-    context = {"silabos_agrupados": silabos_agrupados, "usuario": nombre_de_usuario, "año_actual": año_actual}
-
-    print(f"[DEBUG] Secuencia Didáctica View - Final silabos_agrupados: {silabos_agrupados}")
-    print(f"[DEBUG] Secuencia Didáctica View - Context being passed to template: {context}")
-
+    context = {
+        "silabos_agrupados": silabos_agrupados,
+        "usuario": nombre_de_usuario,
+        "año_actual": año_actual,
+    }
     return render(request, "secuencia_didactica_completa.html", context)
 
 
@@ -1769,48 +1754,56 @@ def cargar_guia(request, silabo_id):
 
 
 @login_required
-def descargar_secuencia_didactica(request):
+def descargar_secuencia_didactica(request, codigo=None):
     """
-    Vista para descargar la secuencia didáctica en formato documento.
-    Genera un documento DOCX que incluye todos los encuentros de la secuencia didáctica.
+    Vista para descargar la secuencia didáctica en formato Word (.docx).
+    Filtra por `asignacion_id` y/o `codigo` cuando se selecciona una asignatura específica.
     """
     from .documento_secuencia_didactica import generar_documento_secuencia_didactica
-    
-    # Obtener el usuario autenticado
-    usuario_autenticado = request.user
-    nombre_de_usuario = request.user.get_full_name() or request.user.username
-    
-    # Obtener las asignaciones del usuario autenticado
-    asignaciones = AsignacionPlanEstudio.objects.filter(usuario=usuario_autenticado)
-    print(f"[DEBUG] Secuencia Didáctica View - Found {asignaciones.count()} asignaciones for user {usuario_autenticado.username}")
 
-    silabos = Silabo.objects.filter(asignacion_plan__in=asignaciones)
-    print(f"[DEBUG] Secuencia Didáctica View - Found {silabos.count()} silabos initially for user's asignaciones")
-    
-    # Crear un diccionario para agrupar los silabos por código de plan de estudio
-    silabos_agrupados = {}
-    
-    for silabo in silabos:
-        # Obtener el código del plan de estudio
-        codigo = silabo.asignacion_plan.plan_de_estudio.codigo
-        
-        # Si el código no está en el diccionario, crear una lista vacía
-        if codigo not in silabos_agrupados:
-            silabos_agrupados[codigo] = []
-        
-        # Agregar el sílabo a la lista correspondiente
-        silabos_agrupados[codigo].append(silabo)
-    
-    # Obtener el año actual
+    silabos, codigo_filtro, asignacion_obj, error_response = _resolver_silabos_filtrados(
+        request, codigo=codigo
+    )
+    if error_response is not None:
+        return error_response
+
+    silabos_agrupados = _agrupar_silabos(silabos, por_asignacion=True)
+
+    if (codigo_filtro or asignacion_obj is not None) and not silabos_agrupados:
+        return HttpResponse(
+            "No se encontraron datos para la asignatura seleccionada.", status=404
+        )
+
+    if asignacion_obj is not None:
+        nombre_de_usuario = (
+            asignacion_obj.usuario.get_full_name() or asignacion_obj.usuario.username
+        )
+    else:
+        nombre_de_usuario = request.user.get_full_name() or request.user.username
+
     año_actual = datetime.datetime.now().year
-    
-    # Generar el documento
-    output = generar_documento_secuencia_didactica(silabos_agrupados, nombre_de_usuario, año_actual)
-    
-    # Crear la respuesta HTTP con el documento
-    response = HttpResponse(output.getvalue(), content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-    response['Content-Disposition'] = 'attachment; filename=secuencia_didactica.docx'
-    
+    output = generar_documento_secuencia_didactica(
+        silabos_agrupados, nombre_de_usuario, año_actual
+    )
+
+    filename = "secuencia_didactica.docx"
+    if (codigo_filtro or asignacion_obj is not None) and silabos_agrupados:
+        primer_grupo = next(iter(silabos_agrupados.values()))
+        plan_ref = primer_grupo[0].asignacion_plan.plan_de_estudio
+        codigo_limpio = _limpiar_segmento_archivo(plan_ref.codigo)
+        asig_limpia = _limpiar_segmento_archivo(plan_ref.asignatura.nombre)
+        partes = ["secuencia_didactica"]
+        if codigo_limpio:
+            partes.append(codigo_limpio)
+        if asig_limpia:
+            partes.append(asig_limpia)
+        filename = f"{'_'.join(partes)}.docx"
+
+    response = HttpResponse(
+        output.getvalue(),
+        content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
 
 

@@ -1,4 +1,5 @@
 import io
+import logging
 import os
 from pathlib import Path
 from django.core.files.storage import default_storage
@@ -6,6 +7,29 @@ from django.conf import settings
 from docx import Document
 from openpyxl import load_workbook
 import tempfile
+
+logger = logging.getLogger(__name__)
+
+
+def leer_bytes_storage(storage_path):
+    """
+    Intenta leer el contenido en bytes de `storage_path` desde `default_storage` (MinIO).
+    Retorna `bytes` si el archivo existe y es legible, o `None` si no existe o si
+    el almacenamiento remoto falla (permitiendo respaldo local sin interrupciones).
+    """
+    try:
+        if not default_storage.exists(storage_path):
+            return None
+        with default_storage.open(storage_path, 'rb') as storage_file:
+            data = storage_file.read()
+            return data if data else None
+    except Exception as e:
+        logger.warning(
+            "Error accessing '%s' from storage; falling back to local filesystem: %s",
+            storage_path,
+            e,
+        )
+        return None
 
 
 def get_excel_template(template_name):
@@ -26,27 +50,12 @@ def get_excel_template(template_name):
     storage_path = f'excel_templates/{template_name}'
     
     # First try to load from storage (Minio)
-    if default_storage.exists(storage_path):
+    storage_data = leer_bytes_storage(storage_path)
+    if storage_data is not None:
         try:
-            # Open file from storage
-            with default_storage.open(storage_path, 'rb') as storage_file:
-                # Create a temporary file to work with openpyxl
-                with tempfile.NamedTemporaryFile(suffix='.xlsx', delete=False) as temp_file:
-                    temp_file.write(storage_file.read())
-                    temp_file_path = temp_file.name
-                
-                # Load workbook from temporary file
-                workbook = load_workbook(temp_file_path)
-                
-                # Clean up temporary file
-                os.unlink(temp_file_path)
-                
-                return workbook
-                
+            return load_workbook(io.BytesIO(storage_data))
         except Exception as e:
-            print(f"Error loading template from storage: {e}")
-            # Fall back to local file system
-            pass
+            logger.warning("Error loading Excel template '%s' from storage: %s", storage_path, e)
     
     # Fallback: try to load from local filesystem
     local_path = Path(settings.BASE_DIR) / 'excel_templates' / template_name
@@ -128,8 +137,12 @@ def ensure_template_in_storage(template_name):
     storage_path = f'excel_templates/{template_name}'
     
     # Check if already in storage
-    if default_storage.exists(storage_path):
-        return True
+    try:
+        if default_storage.exists(storage_path):
+            return True
+    except Exception as e:
+        logger.warning("Error checking template '%s' in storage: %s", storage_path, e)
+        return False
     
     # Try to upload from local
     local_path = Path(settings.BASE_DIR) / 'excel_templates' / template_name
@@ -146,7 +159,7 @@ def ensure_template_in_storage(template_name):
             return default_storage.exists(storage_path)
             
         except Exception as e:
-            print(f"Error uploading template to storage: {e}")
+            logger.warning("Error uploading template '%s' to storage: %s", storage_path, e)
             return False
     
     return False
@@ -159,14 +172,12 @@ def get_docx_template(template_name='plantilla_proyecto_examen.docx'):
     """
     storage_path = f'docx_templates/{template_name}'
 
-    if default_storage.exists(storage_path):
+    storage_data = leer_bytes_storage(storage_path)
+    if storage_data is not None:
         try:
-            with default_storage.open(storage_path, 'rb') as storage_file:
-                buffer = io.BytesIO(storage_file.read())
-                buffer.seek(0)
-                return Document(buffer)
+            return Document(io.BytesIO(storage_data))
         except Exception as e:
-            print(f"Error loading docx template from storage: {e}")
+            logger.warning("Error loading docx template '%s' from storage: %s", storage_path, e)
 
     local_path = Path(settings.BASE_DIR) / 'docx_templates' / template_name
     if local_path.exists():

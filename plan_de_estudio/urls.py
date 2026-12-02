@@ -33,6 +33,7 @@ urlpatterns = [
     path('generar_excel/', views.generar_excel_original, name='generar_excel'),
     path('generar_docx/', views.generar_docx, name='generar_docx'),
     path('descargar-secuencia-didactica/', views.descargar_secuencia_didactica, name='descargar_secuencia_didactica'),
+    path('descargar-secuencia-didactica/<str:codigo>/', views.descargar_secuencia_didactica, name='descargar_secuencia_didactica_codigo'),
     path('logout/', views.logout_view, name='logout'),
     path('success_view/', views.success_view, name='success_view'),
     path('generar-silabo/', views.generar_silabo, name='generar_silabo'),

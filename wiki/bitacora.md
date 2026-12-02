@@ -1,5 +1,35 @@
 # Bitácora de Documentación y Cambios - PLANEAUML
 
+## [2026-12-01] Auditoría y Solución de Caída de MinIO (`InvalidResponseError 404 Application not found`) y Respaldo Local
+- **Diagnóstico de Infraestructura en Railway (`celebrated-fascination / minio` y `accurate-fulfillment / plan_de_estudio`)**:
+  - `GET /generar_excel2/?codigo=IS1844` fallaba con `minio.error.InvalidResponseError: non-XML response from server; Response code: 404, Content-Type: application/json, Body: {"status":"error","code":404,"message":"Application not found"}` al invocar `default_storage.exists('excel_templates/plantilla_original.xlsx')`.
+  - La causa raíz externa fue que la imagen oficial `docker.io/minio/minio` fue retirada de Docker Hub (`object not found`); tras detenerse los contenedores el `2026-12-01T15:54Z` y relanzarse despliegues a las `21:06Z`, `minio` (`a11151c0` y `854e3ade`) falló en `CREATE_CONTAINER` al intentar descargar `docker.io/minio/minio:latest`, dejando offline `apiminio.codeader.com` y provocando que el proxy edge de Railway devolviera JSON `404 Application not found`.
+  - Se reconectó el servicio `minio` en `celebrated-fascination` a `coollabsio/minio:RELEASE.2025-10-15T17-29-55Z` (despliegue `244da744-01b6-42bf-86d1-7d7161b4864d`, estado `SUCCESS`), preservando intactos el volumen `test-volume` (`/data`) y los `142` objetos del bucket (incluyendo `plantilla_original.xlsx`, `plantilla.xlsx`, `121` planes temáticos, `16` copias de respaldo y `2` tutoriales).
+  - Adicionalmente se auditó `cron-recordatorios` (`54bb3ea7` en `accurate-fulfillment`), detectando que falló en `BUILD_IMAGE` por carecer de repositorio fuente (`source`) vinculado tras el redespliegue automático.
+- **Resiliencia ante Fallos de Almacenamiento y Correcciones en Código (`template_utils.py`, `documento_proyecto_examen.py`, `document_generators.py`, `views.py`, `plantillas/inicio.html`)**:
+  - `plan_de_estudio/template_utils.py`: se incorporó `leer_bytes_storage()` envolviendo tanto `default_storage.exists()` como `default_storage.open()` dentro de `try/except` con registro de advertencia; `get_excel_template()`, `get_docx_template()` y `ensure_template_in_storage()` ahora caen sin error al respaldo local en `excel_templates/` y `docx_templates/` si MinIO no responde, y la lectura Excel desde storage se hace en memoria con `io.BytesIO`.
+  - `plan_de_estudio/documento_proyecto_examen.py`: `_cargar_logo_uml_bytes()` reutiliza `leer_bytes_storage()` para evitar caídas en descargas `.docx` cuando el storage remoto no está disponible.
+  - `plan_de_estudio/document_generators.py`: se extrajo `_poblar_hoja_excel_asignacion()` compartida entre `generar_excel_original` y `generar_excel_admin`, corrigiendo el bloqueo accidental del flujo `POST` en `generar_excel_original` (indentación previa dentro de `else`), guardando listas `MultiSelectField` posiblemente nulas (`_unir_multi`), corrigiendo la lectura de `tipo_objetivo_4` / `objetivo_aprendizaje_4` / `contenido_tematico_4` y eliminando código muerto en `except`.
+  - `plan_de_estudio/views.py` y `plantillas/inicio.html`: agregado `_safe_file_url()` en `inicio()` para que URLs de `plan_tematico` y `documento_adjunto` degraden limpiamente si el storage falla en tiempo de renderizado.
+- **Verificación (`plan_de_estudio/tests.py`)**:
+  - Agregada la clase `StorageFallbackYExcelResilienciaTest` (3 pruebas cubriendo caída simulada de MinIO con `InvalidResponseError 404`, carga local de plantillas Excel/DOCX/logo, rutas GET/POST/Admin de Excel y renderizado seguro de `inicio`).
+  - `manage.py check`, `makemigrations --check --dry-run`, `collectstatic --dry-run` y la suite completa (`104` pruebas con `DJANGO_TESTING=1`) pasaron (**OK**).
+
+## [2026-12-01] Corrección de Descarga Word por Asignatura Seleccionada (`descargar_secuencia_didactica`)
+- **Diagnóstico**:
+  - En las tarjetas de **Plan de Estudio** (`plantillas/plan_estudio.html`), el botón **Word** enviaba `?codigo={{ asignacion.plan_de_estudio.codigo }}` hacia `descargar_secuencia_didactica`, pero la vista (`plan_de_estudio/views.py`) ignoraba cualquier parámetro de filtro y consultaba todas las asignaciones del docente, combinando todas sus asignaturas en un único archivo `secuencia_didactica.docx`.
+- **Vistas, URLs y Generadores (`plan_de_estudio/views.py`, `plan_de_estudio/urls.py`, `plan_de_estudio/documento_secuencia_didactica.py`, `plan_de_estudio/document_generators.py`)**:
+  - Se extrajeron `_resolver_silabos_filtrados()` y `_agrupar_silabos()` en `views.py` para unificar el filtrado por `asignacion_id` y/o `codigo` (incluyendo validación de enteros y verificación de pertenencia `HTTP 403` / `HTTP 404`) en `detalle_silabo`, `guia_autodidactica`, `secuencia_didactica` y `descargar_secuencia_didactica`.
+  - `descargar_secuencia_didactica(request, codigo=None)` ahora filtra estrictamente por la asignación o código seleccionado, agrupa por `asignacion_plan_id` para no mezclar asignaciones del mismo código en distintos trimestres lectivos y genera un nombre de archivo específico (`secuencia_didactica_<codigo>_<asignatura>.docx`, manteniendo `secuencia_didactica.docx` cuando no se envían filtros).
+  - Se registró además la ruta `descargar-secuencia-didactica/<str:codigo>/` (`descargar_secuencia_didactica_codigo`) en `urls.py`.
+  - En `generar_documento_secuencia_didactica()` (`documento_secuencia_didactica.py`), se añadieron saltos de página entre grupos, visualización de `Trimestre lectivo`, uso de la relación `silabo.guias` precargada/respaldo `silabo.guia` y protección ante campos opcionales nulos.
+  - En `generar_excel_original()` (`document_generators.py`), se agregó soporte opcional para `asignacion_id` junto a `codigo`.
+- **Plantillas y PWA (`plantillas/plan_estudio.html`, `plantillas/pwa/sw.js`)**:
+  - Los enlaces **Sílabo**, **Guía**, **Secuencia**, **Word** y **Excel** de cada tarjeta en `plan_estudio.html` ahora incluyen `&asignacion_id={{ asignacion.id }}` junto a `?codigo=...`.
+  - Incrementada `SW_VERSION` a `planeauml-v19` para invalidar cachés de páginas en PWA/TWA.
+- **Verificación (`plan_de_estudio/tests.py`)**:
+  - Agregada `Fase3FlujosYDocumentoTest.test_descargar_secuencia_didactica_filtra_solo_asignatura_seleccionada` validando aislamiento entre asignaturas distintas y entre distintos trimestres lectivos del mismo código, rutas con query/slug, Excel por `asignacion_id`, control de acceso (`403`), errores (`400`/`404`) y enlaces en `plan_de_estudio`.
+
 ## [2026-11-25] Soporte Completo de Proyecto de Examen por Corte Evaluativo (Encuentros 4, 8 y 11)
 - **Modelo, Plantilla Oficial y Migración (`plan_de_estudio/models.py`, `docx_templates/plantilla_proyecto_examen.docx`, `plan_de_estudio/template_utils.py`, `plan_de_estudio/migrations/0025_asignacionplanestudio_examenes_creados_and_more.py`)**:
   - Se guardó la plantilla oficial en blanco en `docx_templates/plantilla_proyecto_examen.docx` y se agregó `get_docx_template()` para trabajar siempre sobre copias en memoria sin modificar jamás la plantilla original.

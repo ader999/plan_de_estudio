@@ -100,21 +100,21 @@
                                 <!-- Primary Row -->
                                 <div class="row g-2">
                                     <div class="col-4">
-                                        <a href="{% url 'detalle_silabo' %}?codigo={{ asignacion.plan_de_estudio.codigo }}"
+                                        <a href="{% url 'detalle_silabo' %}?codigo={{ asignacion.plan_de_estudio.codigo }}&asignacion_id={{ asignacion.id }}"
                                            class="btn btn-primary w-100 py-2 d-flex flex-column align-items-center justify-content-center">
                                             <i class="fas fa-file-alt mb-1"></i>
                                             <span style="font-size: 0.8rem;">Sílabo</span>
                                         </a>
                                     </div>
                                     <div class="col-4">
-                                        <a href="{% url 'guia_autodidactica' %}?codigo={{ asignacion.plan_de_estudio.codigo }}"
+                                        <a href="{% url 'guia_autodidactica' %}?codigo={{ asignacion.plan_de_estudio.codigo }}&asignacion_id={{ asignacion.id }}"
                                            class="btn btn-info w-100 py-2 d-flex flex-column align-items-center justify-content-center">
                                             <i class="fas fa-compass mb-1"></i>
                                             <span style="font-size: 0.8rem;">Guía</span>
                                         </a>
                                     </div>
                                     <div class="col-4">
-                                        <a href="{% url 'secuencia_didactica' %}?codigo={{ asignacion.plan_de_estudio.codigo }}"
+                                        <a href="{% url 'secuencia_didactica' %}?codigo={{ asignacion.plan_de_estudio.codigo }}&asignacion_id={{ asignacion.id }}"
                                            class="btn btn-success w-100 py-2 d-flex flex-column align-items-center justify-content-center">
                                             <i class="fas fa-list-ol mb-1"></i>
                                             <span style="font-size: 0.8rem;">Secuencia</span>
@@ -125,14 +125,14 @@
                                 <!-- Secondary Row -->
                                 <div class="row g-2">
                                     <div class="col-6">
-                                        <a href="{% url 'descargar_secuencia_didactica' %}?codigo={{ asignacion.plan_de_estudio.codigo }}"
+                                        <a href="{% url 'descargar_secuencia_didactica' %}?codigo={{ asignacion.plan_de_estudio.codigo }}&asignacion_id={{ asignacion.id }}"
                                            class="btn btn-outline-secondary w-100 py-2 d-flex flex-column align-items-center justify-content-center">
                                             <i class="fas fa-file-word mb-1"></i>
                                             <span style="font-size: 0.75rem;">Word</span>
                                         </a>
                                     </div>
                                     <div class="col-6">
-                                        <a href="{% url 'generar_excel_original' %}?codigo={{ asignacion.plan_de_estudio.codigo }}"
+                                        <a href="{% url 'generar_excel_original' %}?codigo={{ asignacion.plan_de_estudio.codigo }}&asignacion_id={{ asignacion.id }}"
                                            class="btn btn-warning w-100 py-2 d-flex flex-column align-items-center justify-content-center">
                                             <i class="fas fa-file-excel mb-1"></i>
                                             <span style="font-size: 0.75rem;">Excel</span>
