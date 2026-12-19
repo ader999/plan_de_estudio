@@ -1,5 +1,23 @@
 # Bitácora de Documentación y Cambios - PLANEAUML
 
+## [2026-12-19] API REST de Planeación Académica Exclusiva para Docentes (`/api/planeacion/`)
+- **Permisos y Aislamiento (`plan_de_estudio/api_permissions.py`)**:
+  - Se creó `IsAsignacionOwner` y los helpers `get_asignacion_or_error`, `get_silabo_or_error`, `get_guia_or_error` y `get_examen_or_error` restringiendo estrictamente cada recurso al docente propietario (`asignacion.usuario_id == request.user.id`), incluso para cuentas `staff` o `superuser`, sin exponer endpoints del panel de control/administración.
+- **Serializadores (`plan_de_estudio/api_serializers.py`)**:
+  - Se implementaron `MultiSelectListField` (para `django-multiselectfield` como arreglos JSON validados con `max_choices`), `DocenteProfileSerializer`, `ModeloIADocenteSerializer` (sin exponer `api_key`), `CarreraReadSerializer`, `AsignaturaReadSerializer`, `PlanDeEstudioReadSerializer`, `AsignacionPlanEstudioSerializer` (con `estado_planeacion` normalizado y banderas `puede_crear_*`), `SilaboSerializer` (soporte `sin_evaluacion_dinamica`), `GuiaSerializer` (campos planos y arreglo estructurado `tareas`, normalizando `""` a `None` en tareas `2..4`) y `ProyectoExamenSerializer`.
+- **Vistas y Rutas API (`plan_de_estudio/api_views.py`, `plan_de_estudio/api_urls.py`, `plan_de_estudio/urls.py`)**:
+  - Se registraron los endpoints bajo `/api/planeacion/` (`planeacion_api`):
+    - **Autenticación y perfil**: `auth/login/`, `auth/logout/`, `auth/me/`.
+    - **Catálogos, recursos y ranking**: `catalogos/`, `recursos/`, `ranking/`.
+    - **Asignaciones y contexto de formularios (solo lectura)**: `asignaciones/`, `asignaciones/<id>/`, `asignaciones/<id>/planeacion/`, `asignaciones/<id>/contexto-silabo/`, `asignaciones/<id>/contexto-guia/`, `asignaciones/<id>/contexto-examen/`.
+    - **Sílabos, Guías y Proyectos de Examen**: `asignaciones/<id>/silabos/`, `silabos/<id>/`, `asignaciones/<id>/guias/`, `silabos/<id>/guia/`, `guias/<id>/`, `asignaciones/<id>/examenes/`, `examenes/estimar/`, `examenes/<id>/`.
+    - **Asistente IA**: `ia/generar-silabo/`, `ia/generar-guia/`, `ia/generar-examen/`.
+    - **Descargas oficiales**: Excel `.xlsx`, Secuencia Didáctica `.docx`, Proyecto de Examen `.docx`, Examen Estudiante `.docx`, Plan Temático y Documento Adjunto.
+- **Documentación y Pruebas (`wiki/api_planeacion.md`, `plan_de_estudio/test_api_planeacion.py`)**:
+  - Documentado el contrato completo de endpoints en `wiki/api_planeacion.md`.
+  - Creada la suite `PlaneacionTeacherAPITestCase` (`9` pruebas cubriendo auth, catálogos sin `api_key`, aislamiento estricto entre docentes, asignaciones/contextos, CRUD de sílabos/guías/exámenes, bloqueo secuencial E4/E8, regla E11, generación IA mockeada, descargas binarias y ranking).
+  - Verificación: `DJANGO_TESTING=1 ./venv/bin/python manage.py check` (`0 silenced`), `makemigrations --check --dry-run` (`No changes detected`), `test plan_de_estudio.test_api_planeacion` (`9` pruebas) y la suite completa `test plan_de_estudio eventos` (`114` pruebas) pasaron (**OK**).
+
 ## [2026-12-19] Restricción de Acceso a Planeaciones de Otros Docentes en Ranking y Vista `ver_planeacion`
 - **Plantilla (`plantillas/ranking_docentes.html`)**:
   - Se eliminó el botón **Ver Planeación** en el desglose de asignaturas de cada tarjeta docente del **Ranking de Cumplimiento Docente**, conservando únicamente los badges de progreso (`Sílabos`, `Guías` y `Exámenes`).
