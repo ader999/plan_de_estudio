@@ -2130,7 +2130,18 @@ def ver_planeacion(request, asignacion_id):
     asociada a una AsignacionPlanEstudio específica.
     """
     asignacion = get_object_or_404(AsignacionPlanEstudio, pk=asignacion_id)
-    
+
+    es_autorizado = (
+        request.user.is_staff
+        or request.user.is_superuser
+        or asignacion.usuario_id == request.user.id
+    )
+    if not es_autorizado:
+        return HttpResponse(
+            "No tienes permiso para acceder a esta planeación.",
+            status=403,
+        )
+
     # Obtener sílabos asociados a la asignación, ordenados por número de encuentro
     silabos = Silabo.objects.filter(asignacion_plan=asignacion).order_by('encuentros')
     silabo_map = {s.encuentros: s for s in silabos}

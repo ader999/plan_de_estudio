@@ -654,9 +654,6 @@
                                         <span class="badge {% if asig.examenes >= asig.esperado_examenes %}bg-success{% elif asig.examenes > 0 %}bg-primary{% else %}bg-danger{% endif %}">
                                             Exámenes: {{ asig.examenes|default:0 }}/{{ asig.esperado_examenes|default:3 }}
                                         </span>
-                                        <a href="{% url 'ver_planeacion' asignacion_id=asig.id %}" class="btn btn-success btn-compact">
-                                            <i class="fas fa-eye me-1"></i> Ver Planeación
-                                        </a>
                                     </div>
                                 </div>
                             </div>

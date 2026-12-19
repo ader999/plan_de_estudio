@@ -1,5 +1,17 @@
 # Bitácora de Documentación y Cambios - PLANEAUML
 
+## [2026-12-19] Restricción de Acceso a Planeaciones de Otros Docentes en Ranking y Vista `ver_planeacion`
+- **Plantilla (`plantillas/ranking_docentes.html`)**:
+  - Se eliminó el botón **Ver Planeación** en el desglose de asignaturas de cada tarjeta docente del **Ranking de Cumplimiento Docente**, conservando únicamente los badges de progreso (`Sílabos`, `Guías` y `Exámenes`).
+  - Se mantienen intactos los botones **Ver Planeación** en `plantillas/plan_estudio.html` (para las asignaciones propias del docente) y en `plan_de_estudio/admin.py` (para administración).
+- **Control de Acceso en Vista (`plan_de_estudio/views.py`)**:
+  - En `ver_planeacion(request, asignacion_id)` se incorporó verificación de autorización (`request.user.is_staff`, `request.user.is_superuser` o `asignacion.usuario_id == request.user.id`), devolviendo `HTTP 403` si un docente intenta abrir la planeación de otro docente por URL directa.
+- **PWA (`plantillas/pwa/sw.js`)**:
+  - Se incrementó `SW_VERSION` a `planeauml-v20` para renovar el caché de `/ranking-docentes/` en clientes PWA/TWA.
+- **Pruebas y Verificación (`plan_de_estudio/tests.py`)**:
+  - Se actualizó `RankingDocentesTest.test_filtros_vista_ranking_docentes` y se agregó `RankingDocentesTest.test_ranking_sin_ver_planeacion_y_acceso_restringido_ver_planeacion` verificando la ausencia del botón/enlace en el ranking (tanto para docentes como para administradores), `HTTP 200` en planeaciones propias o para administradores y `HTTP 403` para planeaciones de terceros.
+  - `DJANGO_TESTING=1 ./venv/bin/python manage.py check` (`0 silenced`), `RankingDocentesTest` (`8` pruebas) y la suite completa de `plan_de_estudio` (`80` pruebas) pasaron (**OK**).
+
 ## [2026-12-01] Auditoría y Solución de Caída de MinIO (`InvalidResponseError 404 Application not found`) y Respaldo Local
 - **Diagnóstico de Infraestructura en Railway (`celebrated-fascination / minio` y `accurate-fulfillment / plan_de_estudio`)**:
   - `GET /generar_excel2/?codigo=IS1844` fallaba con `minio.error.InvalidResponseError: non-XML response from server; Response code: 404, Content-Type: application/json, Body: {"status":"error","code":404,"message":"Application not found"}` al invocar `default_storage.exists('excel_templates/plantilla_original.xlsx')`.

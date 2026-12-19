@@ -1496,6 +1496,8 @@ class RankingDocentesTest(TestCase):
         self.assertIn("Luis Mora", html)
         self.assertIn("Tú", html)
         self.assertIn("Ver asignaturas", html)
+        self.assertNotIn("Ver Planeación", html)
+        self.assertNotIn(reverse('ver_planeacion', args=[self.asig_ana.id]), html)
         self.assertIn('class="highlight-main"', html)
         self.assertIn('class="highlight-text"', html)
         self.assertIn('class="highlight-name"', html)
@@ -1711,6 +1713,35 @@ class RankingDocentesTest(TestCase):
         admin_client.post(toggle_url, {'accion': 'activar'})
         self.assertTrue(ConfiguracionSistema.get_solo().mostrar_ranking_docentes)
         self.assertEqual(docente_client.get(ranking_url).status_code, 200)
+
+    def test_ranking_sin_ver_planeacion_y_acceso_restringido_ver_planeacion(self):
+        ranking_url = reverse('ranking_docentes')
+
+        docente_client = Client()
+        docente_client.login(username="carlos_ruiz", password="docpassword")
+
+        admin_client = Client()
+        admin_client.login(username="admin_rank", password="adminpassword")
+
+        # Ni docente ni administrador ven el botón o enlace de Ver Planeación en el ranking
+        for active_client in (docente_client, admin_client):
+            resp_rank = active_client.get(ranking_url)
+            self.assertEqual(resp_rank.status_code, 200)
+            html_rank = resp_rank.content.decode('utf-8')
+            self.assertNotIn("Ver Planeación", html_rank)
+            self.assertNotIn("/ver_planeacion/", html_rank)
+
+        # El docente sí puede ver su propia planeación
+        resp_propia = docente_client.get(reverse('ver_planeacion', args=[self.asig_carlos_1.id]))
+        self.assertEqual(resp_propia.status_code, 200)
+
+        # Un docente no puede acceder por URL directa a la planeación de otro docente
+        resp_ajena = docente_client.get(reverse('ver_planeacion', args=[self.asig_ana.id]))
+        self.assertEqual(resp_ajena.status_code, 403)
+
+        # Un administrador sí puede acceder a la planeación de cualquier docente
+        resp_admin = admin_client.get(reverse('ver_planeacion', args=[self.asig_ana.id]))
+        self.assertEqual(resp_admin.status_code, 200)
 
 
 class AINormalizerAndContratoFase1Test(TestCase):
